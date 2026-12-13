@@ -155,6 +155,13 @@ grep -qx 'GITHUB_ORG=' "$vm/secrets.env" || fail "GITHUB_ORG not cleared"
 grep -qx 'docker compose --env-file secrets.env up -d' "$log/sudo.args" || fail "backend not restarted"
 
 reset
+{ grep -v '^DIGGER_HOSTNAME=' "$vm/secrets.env"; echo 'DIGGER_HOSTNAME=old.example.org'; } >"$tmp/before"
+cp "$tmp/before" "$vm/secrets.env"
+check 0 "set-hostname" set-hostname
+grep -qx 'DIGGER_HOSTNAME=digger.example.org' "$vm/secrets.env" || fail "hostname not set"
+[[ $(grep -c . "$vm/secrets.env") == "$(grep -c . "$tmp/before")" ]] || fail "set-hostname changed the line count"
+
+reset
 FAKE_ORGS='dggr-def-0123abcd' check 0 "install-policy" install-policy
 grep -qx './install-policy.sh dggr-def-0123abcd' "$log/sudo.args" || fail "install-policy.sh not run for the organisation"
 reset
