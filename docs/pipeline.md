@@ -58,8 +58,10 @@ fork check and no commenter permission check; these guards are ours:
    organisation named `dggr-def-<8 hex>`, and the CLI allows everything when that
    organisation has no policy. The script header shows how to find the name.
 5. **OIDC trust** in OCI: the token exchange only accepts GitHub tokens whose
-   subject is `repo:<owner>/<repo>:environment:production` and whose audience is
-   `oci-token-exchange`, and the session token lasts one hour.
+   subject is `<subject prefix>:environment:production` and whose audience is
+   `oci-token-exchange`, and the session token lasts one hour. The prefix is the
+   repository's `sub_claim_prefix` (variable `github_oidc_subject_prefix`); with
+   GitHub's immutable subjects it carries the owner and repository ids.
 
 Also: `ci.yml` runs on `pull_request` without secrets, so fork pull requests get lint
 and a secret scan only.

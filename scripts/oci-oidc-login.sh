@@ -62,10 +62,13 @@ resp=$(printf 'user = "%s:%s"\ndata-urlencode = "subject_token=%s"\n' \
     --data-urlencode "subject_token_type=jwt" \
     --data-urlencode "public_key=$pub" \
     "${OCI_DOMAIN_URL%/}/oauth2/v1/token") || fail "token exchange request failed"
+# The `sub` claim (repository, ids, environment: nothing secret) is what the trust's rule
+# in bootstrap/state must equal.
+sub=$(cut -d. -f2 <<<"$jwt" | tr '_-' '/+' | base64 -d 2>/dev/null | jq -r '.sub' 2>/dev/null) || true
 token=$(jq -er '.token // empty' <<<"$resp" 2>/dev/null) || fail "token exchange refused: $(
   jq -r '"\(.error // "no error field"): \(.error_description // "no description")"' \
     <<<"$resp" 2>/dev/null || echo "answer is not JSON"
-)"
+) (token sub: ${sub:-unreadable})"
 echo "::add-mask::$token"
 
 # 4. Config profile.

@@ -15,7 +15,7 @@ data "oci_objectstorage_namespace" "this" {
 locals {
   namespace = data.oci_objectstorage_namespace.this.namespace
   # Exact `sub` claim of a GitHub job that declares `environment: <name>`.
-  oidc_subject = "repo:${var.github_repository}:environment:${var.github_environment}"
+  oidc_subject = "${var.github_oidc_subject_prefix}:environment:${var.github_environment}"
   # `aud` that scripts/oci-oidc-login.sh requests; GitHub's default audience is refused.
   oidc_audience = "oci-token-exchange"
 }
