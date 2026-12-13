@@ -71,6 +71,8 @@ jobs:
         run: git ls-files -z '*.sh' | xargs -0 shellcheck
       - name: digger-guard self-test
         run: scripts/digger-guard.test.sh
+      - name: approval-timeout self-test
+        run: scripts/approval-timeout.test.sh
       - name: github-env self-test
         run: bootstrap/state/github-env.test.sh
       - name: vm-env self-test
