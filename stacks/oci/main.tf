@@ -196,3 +196,5 @@ resource "oci_budget_alert_rule" "forecast_over_budget" {
   threshold_type = "PERCENTAGE"
   recipients     = var.budget_alert_email
 }
+
+# guard test: change from a fork branch named main
