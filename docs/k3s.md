@@ -162,8 +162,10 @@ or GitHub secrets.
    - each line, reduced to its indentation, list dash and key, gives exactly the layout
      k3s writes: `clientaccess.WriteClientKubeConfig` in
      `pkg/clientaccess/kubeconfig.go` (k3s v1.37.3+k3s1), through client-go's
-     `clientcmd.WriteToFile`, with one cluster, one context and one user;
-   - no value has flow style (other than `preferences: {}`), quotes, anchors,
+     `clientcmd.WriteToFile`, with one cluster, one context and one user and no
+     `preferences`. The layout (key names only) was confirmed against arm-1's
+     `k3s.yaml` on 2026-12-13;
+   - no value has flow style, quotes, anchors,
      aliases, tags, block scalars or comments;
    - the `server` value is exactly `https://127.0.0.1:6443` and the CA line
      has a base64 value.
