@@ -128,6 +128,10 @@ FAKE_KUBECONFIG="$good"$'\n- name: other\n  user: {exec: {command: /bin/sh}}' ch
 no_env
 FAKE_KUBECONFIG="$good"$'\n    users' check 1 "line without a key"
 no_env
+FAKE_KUBECONFIG="${good/client-key-data: fake-key/client-key-data: fake-key$'\r'    exec:}" check 1 "carriage return inside a value"
+no_env
+FAKE_KUBECONFIG="${good/client-key-data: fake-key/client-key-data: fake-key$'\xc2\x85'    exec:}" check 1 "NEL inside a value"
+no_env
 FAKE_SSH_FAIL=1 check 1 "SSH fails"
 no_env
 FAKE_CLOUDFLARED_FAIL=1 check 1 "cloudflared stops"

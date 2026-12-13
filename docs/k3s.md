@@ -155,7 +155,8 @@ or GitHub secrets.
 2. It reads `/etc/rancher/k3s/k3s.yaml` over `scripts/arm1-ssh.sh` (`sudo -n cat`)
    into `$RUNNER_TEMP/kubeconfig` (mode 600). The file's server is already
    `https://127.0.0.1:6443` and the certificate is valid for `127.0.0.1`, so it is used
-   unchanged. It fails unless every line is a block-style `key:` (or `- key:`) with a
+   unchanged. It fails unless the file is printable ASCII and newlines only (YAML
+   also breaks lines at CR, NEL, LS and PS), every line is a block-style `key:` (or `- key:`) with a
    key k3s writes (`apiVersion`, `kind`, `clusters`, `cluster`, `server`,
    `certificate-authority-data`, `name`, `contexts`, `context`, `user`, `users`,
    `current-context`, `preferences`, `client-certificate-data`, `client-key-data`),

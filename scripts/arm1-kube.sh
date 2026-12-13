@@ -66,6 +66,9 @@ arm1-ssh.sh 'sudo -n cat /etc/rancher/k3s/k3s.yaml' >"$kubeconfig" 2>>"$log" ||
 # Every line must be `[- ]key:` with an allowed key; no flow style ({ or [, except
 # `preferences: {}`), quotes, tabs, anchors, aliases, tags or block scalars. Prints
 # only a line number, never file content.
+# Printable ASCII and newlines only first: YAML also breaks lines at CR, NEL, LS and
+# PS, which awk would read as part of one line.
+LC_ALL=C grep -q '[^ -~]' "$kubeconfig" && die "the kubeconfig has a byte outside printable ASCII"
 bad=$(awk '
   BEGIN {
     n = split("apiVersion kind clusters cluster server certificate-authority-data name " \
