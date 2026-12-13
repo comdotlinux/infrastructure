@@ -16,11 +16,19 @@ purpose only:
 | `stack-oci.vars`      | exports the availability domains and the budget alert email              |
 | `import-stack-oci.sh` | one-time `tofu import` of the existing resources, with their OCIDs       |
 | `micro-1.vars`        | exports the Cloudflare account id, zone id, hostname and `MICRO1_SSH`    |
-| `cloudflare-token`    | Cloudflare API token (Tunnel Edit, DNS Edit on the zone), mode 600       |
+| `cloudflare-token`    | Cloudflare API token (permissions below), mode 600                       |
+| `arm-1.vars`          | exports the Cloudflare account id, zone id, two hostnames, `ARM1_SSH`    |
+| `arm-1-ci-ed25519`    | CI key pair for arm-1 (and `.pub`), created by `vm-env.sh ci-user`       |
+
+The Cloudflare API token needs, for `bootstrap/micro-1`: Account, Cloudflare Tunnel,
+Edit; Zone, DNS, Edit. `bootstrap/arm-1` needs in addition: Account, Access: Apps and
+Policies, Edit; Account, Access: Service Tokens, Edit (the API names these "Access:
+Apps and Policies Write" and "Access: Service Tokens Write"). The zone of the arm-1
+hostnames must be in the token's DNS zone resources.
 
 ## The `run.sh` wrappers
 
-All three load their inputs from the files above, so that no identifier or secret is
+All of them load their inputs from the files above, so that no identifier or secret is
 typed, printed or committed, and set `TF_INPUT=0` so that missing input fails.
 
 - `bootstrap/state/run.sh <tofu args>`: runs `tofu` in `bootstrap/state`. Its state
@@ -33,6 +41,8 @@ typed, printed or committed, and set `TF_INPUT=0` so that missing input fails.
   loads `micro-1.vars` (Cloudflare account id, zone id, hostname) and the API token
   from the `cloudflare-token` file. Its state is local and encrypted, like
   `bootstrap/state`.
+- `bootstrap/arm-1/run.sh <tofu args>`: the same for `bootstrap/arm-1`, with
+  `arm-1.vars`.
 
 `bootstrap/state/github-env.sh` sets those environment secrets from the same sources;
 see [secrets-and-rotation.md](secrets-and-rotation.md).
@@ -90,3 +100,82 @@ empty until the App exists. `vm-env.sh copy-ui-password` puts the web UI passwor
 into the clipboard. `vm-env.sh prepare-app`, `set-app` and `install-policy` create
 the GitHub App and install the access policy; see
 [Create the GitHub App](pipeline.md#create-the-github-app).
+
+## `bootstrap/arm-1`
+
+Written, tested with stubs; not yet applied. It makes the one path through which
+GitHub-hosted runners reach arm-1 without an inbound port: SSH now (k3s install and
+upgrades by `stacks/k3s`, planned), the k3s API later.
+
+- `main.tf` (laptop, through `bootstrap/arm-1/run.sh`): a second tunnel, `arm-1-ci`,
+  with two routes, the SSH hostname to `ssh://localhost:22` and the Kubernetes API
+  hostname to `tcp://localhost:6443` (nothing listens there until k3s runs), and a 404
+  for everything else; a DNS record per hostname; the Access service token `arm-1-ci`
+  (valid one year); one self-hosted Access application covering both hostnames whose
+  only policy is a Service Auth policy that includes that token. No identity-provider
+  login, no bypass. Its state stays local and encrypted.
+- `vm-env.sh` (laptop, over the owner's own SSH session on port 22): installs
+  cloudflared on arm-1 as the systemd service `cloudflared-arm-1.service` and creates
+  the CI user `ci-deploy`.
+- `github-env.sh` (laptop): sends the CI values to the `production` environment; see
+  [secrets-and-rotation.md](secrets-and-rotation.md#arm-1-ci-access).
+- `scripts/arm1-ssh.sh`: how a workflow step will open SSH through the tunnel. No
+  workflow uses it yet.
+
+Both hostnames must be in a zone with Bot Fight Mode off: `cloudflared access` on a
+GitHub runner meets the same 403 as the Digger CLI
+([pipeline.md](pipeline.md#guards-in-order), end of the section).
+
+Zero Trust Free plan: Access applications, Service Auth policies and service tokens are
+free; the account needs a Zero Trust organisation. Cloudflare's docs: "Free customers
+can use service tokens to authenticate automated systems." and "You do not need a paid
+Cloudflare Access plan to publish an application via Cloudflare Tunnel." A service
+token consumes no seat. Onboarding asks for payment details even on the Free plan,
+"but you will not be charged".
+
+### cloudflared on arm-1
+
+The release binary, pinned by version and SHA-256 in `vm-env.sh` (the same version as
+the micro-1 image), under `/opt/cloudflared/<version>/`, as a systemd service with
+`--post-quantum` and a dynamic user. It needs neither Docker nor host networking to
+reach `localhost:22` and `:6443`, and keeps running when k3s takes over container
+workloads. The tunnel token is piped over SSH into `/etc/cloudflared/arm-1.env`
+(root only, mode 600) and appears on no command line. An existing
+`/usr/local/bin/cloudflared` is left as it is. Dependabot does not update this pin.
+
+### The CI user `ci-deploy`
+
+- `sudo` without a password (`/etc/sudoers.d/ci-deploy`, checked with `visudo`):
+  installing and upgrading k3s needs root. Whoever holds the CI key and the service
+  token is root on arm-1.
+- No password (`*`), login by key only. Its `authorized_keys` line is
+  `from="127.0.0.1,::1",restrict ssh-ed25519 ...`: the key works only from loopback,
+  that is through the tunnel (cloudflared connects to `localhost:22`), never on the
+  public port 22. `restrict` turns off port, agent and X11 forwarding and the PTY.
+- sshd is not changed. If the existing sshd configuration limits logins with
+  `AllowUsers` or `AllowGroups`, `vm-env.sh ci-user` and `status` print a warning and
+  `ci-deploy` is refused until the owner adds a drop-in, for example
+  `AllowUsers ci-deploy@127.0.0.1 ci-deploy@::1` (each `AllowUsers` line adds to the
+  list). Without such a limit, adding that line would lock every other user out.
+
+### Steps, in order
+
+From the repository root on the laptop. Needs `arm-1.vars`, the token permissions
+above, and `cloudflared` on the laptop for the last check.
+
+```sh
+bootstrap/arm-1/run.sh init
+bootstrap/arm-1/run.sh plan
+bootstrap/arm-1/run.sh apply             # tunnel, DNS, service token, Access app
+bootstrap/arm-1/vm-env.sh cloudflared    # service on arm-1, tunnel token over SSH
+bootstrap/arm-1/vm-env.sh ci-user        # key pair (laptop), ci-deploy, key (VM)
+bootstrap/arm-1/vm-env.sh status         # service active, key, sshd user limits
+bootstrap/arm-1/github-env.sh push       # 6 arm-1 secrets to production
+bootstrap/arm-1/github-env.sh check      # SSH through tunnel and Access, as CI would
+```
+
+`vm-env.sh` subcommands can run again: `cloudflared` downloads only when the pinned
+binary is missing and rewrites the token and unit; `ci-user` keeps the user and key
+pair and rewrites `authorized_keys` (the previous file stays as
+`authorized_keys.bak-<time>`). `remove-ci-key` is a kill switch; see
+[secrets-and-rotation.md](secrets-and-rotation.md#arm-1-ci-access).

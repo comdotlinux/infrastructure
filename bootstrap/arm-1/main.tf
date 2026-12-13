@@ -1,0 +1,176 @@
+# Run once from the owner's laptop: the Cloudflare tunnel through which GitHub-hosted
+# runners reach arm-1 (SSH now, the k3s API later), the DNS records for it, and the
+# Cloudflare Access application that lets only one service token through. No inbound
+# port on arm-1 is opened; cloudflared connects outbound.
+#
+# Credentials: CLOUDFLARE_API_TOKEN in the environment (Account: Cloudflare Tunnel
+# Edit, Access: Apps and Policies Edit, Access: Service Tokens Edit; Zone: DNS Edit).
+# State stays local (gitignored) and encrypted.
+
+terraform {
+  required_version = "~> 1.13.0"
+
+  required_providers {
+    cloudflare = {
+      source  = "cloudflare/cloudflare"
+      version = "5.30.0"
+    }
+  }
+
+  encryption {
+    key_provider "pbkdf2" "main" {
+      passphrase = var.state_passphrase
+    }
+    method "aes_gcm" "main" {
+      keys = key_provider.pbkdf2.main
+    }
+    state {
+      method   = method.aes_gcm.main
+      enforced = true
+    }
+    plan {
+      method   = method.aes_gcm.main
+      enforced = true
+    }
+  }
+}
+
+provider "cloudflare" {}
+
+variable "state_passphrase" {
+  description = "Encryption passphrase for this bootstrap state, at least 32 random bytes (openssl rand -base64 32)."
+  type        = string
+  sensitive   = true
+}
+
+variable "cloudflare_account_id" {
+  type      = string
+  sensitive = true
+}
+
+variable "cloudflare_zone_id" {
+  description = "Zone of both hostnames. Bot Fight Mode must be off in it (docs/pipeline.md)."
+  type        = string
+  sensitive   = true
+}
+
+variable "ssh_hostname" {
+  description = "Public hostname for SSH to arm-1 through the tunnel, for example ssh-arm.example.org."
+  type        = string
+  sensitive   = true
+}
+
+variable "kube_hostname" {
+  description = "Public hostname for the k3s API of arm-1 through the tunnel, for example kube-arm.example.org."
+  type        = string
+  sensitive   = true
+}
+
+resource "cloudflare_zero_trust_tunnel_cloudflared" "arm1" {
+  account_id = var.cloudflare_account_id
+  name       = "arm-1-ci"
+  config_src = "cloudflare"
+}
+
+resource "cloudflare_zero_trust_tunnel_cloudflared_config" "arm1" {
+  account_id = var.cloudflare_account_id
+  tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.arm1.id
+
+  config = {
+    ingress = [
+      {
+        hostname = var.ssh_hostname
+        service  = "ssh://localhost:22"
+      },
+      {
+        # Nothing listens on 6443 until k3s is installed (stacks/k3s).
+        hostname = var.kube_hostname
+        service  = "tcp://localhost:6443"
+      },
+      {
+        service = "http_status:404"
+      },
+    ]
+  }
+}
+
+resource "cloudflare_dns_record" "arm1" {
+  # The keys, not the sensitive hostnames: for_each refuses sensitive values.
+  for_each = toset(["ssh", "kube"])
+
+  zone_id = var.cloudflare_zone_id
+  name    = each.key == "ssh" ? var.ssh_hostname : var.kube_hostname
+  type    = "CNAME"
+  content = "${cloudflare_zero_trust_tunnel_cloudflared.arm1.id}.cfargotunnel.com"
+  proxied = true
+  ttl     = 1
+  comment = "arm-1 ${each.key} for CI, via Cloudflare tunnel and Access"
+}
+
+# The CI credential. Revoking it in Zero Trust cuts CI off from arm-1 at once.
+# Valid for one year: github-env.sh rotate-token replaces it.
+resource "cloudflare_zero_trust_access_service_token" "ci" {
+  account_id = var.cloudflare_account_id
+  name       = "arm-1-ci"
+  duration   = "8760h"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# Service Auth: only this service token, no identity-provider login, no bypass.
+resource "cloudflare_zero_trust_access_policy" "ci" {
+  account_id = var.cloudflare_account_id
+  name       = "arm-1 CI service token only"
+  decision   = "non_identity"
+
+  include = [{
+    service_token = {
+      token_id = cloudflare_zero_trust_access_service_token.ci.id
+    }
+  }]
+}
+
+resource "cloudflare_zero_trust_access_application" "arm1" {
+  account_id = var.cloudflare_account_id
+  name       = "arm-1 CI"
+  type       = "self_hosted"
+
+  destinations = [
+    { type = "public", uri = var.ssh_hostname },
+    { type = "public", uri = var.kube_hostname },
+  ]
+
+  policies = [{
+    id         = cloudflare_zero_trust_access_policy.ci.id
+    precedence = 1
+  }]
+
+  # A refused request gets 401 instead of a redirect to a login page.
+  service_auth_401_redirect = true
+  app_launcher_visible      = false
+  session_duration          = "1h"
+}
+
+data "cloudflare_zero_trust_tunnel_cloudflared_token" "arm1" {
+  account_id = var.cloudflare_account_id
+  tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.arm1.id
+}
+
+# Sent to arm-1 on stdin by vm-env.sh cloudflared.
+output "tunnel_token" {
+  value     = data.cloudflare_zero_trust_tunnel_cloudflared_token.arm1.token
+  sensitive = true
+}
+
+# Sent to the production environment by github-env.sh push.
+output "ci_client_id" {
+  value     = cloudflare_zero_trust_access_service_token.ci.client_id
+  sensitive = true
+}
+
+output "ci_client_secret" {
+  value     = cloudflare_zero_trust_access_service_token.ci.client_secret
+  sensitive = true
+}
