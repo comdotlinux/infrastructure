@@ -143,7 +143,11 @@ ak=$r$home/.ssh/authorized_keys
 new=$(mktemp "$ak.new.XXXXXX")
 if [[ -e $ak ]]; then
   cp -p "$ak" "$ak.bak-$(date +%Y%m%dT%H%M%S.%N)"
-  grep -v " $marker\$" "$ak" >"$new" || true
+  # Exit 1 is "no line left"; anything else (a read error) stops before the move.
+  grep -v " $marker\$" "$ak" >"$new" || [[ $? == 1 ]]
+  # Every line of the old file except the marked one, or stop before the move.
+  [[ $(grep -c "" "$new") == $(($(grep -c "" "$ak") - $(grep -c " $marker\$" "$ak" || true))) ]] ||
+    { echo "line count mismatch in $new, $ak left unchanged" >&2; exit 1; }
   chown --reference="$ak" "$new"
   chmod --reference="$ak" "$new"
 else
@@ -168,7 +172,10 @@ ak=$r$home/.ssh/authorized_keys
 if [[ -e $ak ]] && grep -q " $marker\$" "$ak"; then
   cp -p "$ak" "$ak.bak-$(date +%Y%m%dT%H%M%S.%N)"
   new=$(mktemp "$ak.new.XXXXXX")
-  grep -v " $marker\$" "$ak" >"$new" || true
+  grep -v " $marker\$" "$ak" >"$new" || [[ $? == 1 ]]
+  # Every line of the old file except the marked one, or stop before the move.
+  [[ $(grep -c "" "$new") == $(($(grep -c "" "$ak") - $(grep -c " $marker\$" "$ak" || true))) ]] ||
+    { echo "line count mismatch in $new, $ak left unchanged" >&2; exit 1; }
   chown --reference="$ak" "$new"
   chmod --reference="$ak" "$new"
   mv "$new" "$ak"

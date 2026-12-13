@@ -151,7 +151,8 @@ the micro-1 image), under `/opt/cloudflared/<version>/`, as a systemd service wi
 `--post-quantum`. It needs neither Docker nor host networking to reach `localhost:22`
 and `:6443`, and keeps running when k3s takes over container workloads. An existing
 `/usr/local/bin/cloudflared` or `/etc/cloudflared` is left as it is. Dependabot does
-not update this pin.
+not update this pin. `--post-quantum` makes cloudflared use QUIC on outbound UDP
+port 7844 with no HTTP/2 fallback: if outbound UDP is blocked, the tunnel stays down.
 
 - The tunnel token is piped over SSH into `/etc/cloudflared-arm-1/token` (directory
   700, file 600, root). systemd passes it as a credential (`LoadCredential=`) and

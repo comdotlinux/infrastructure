@@ -174,7 +174,8 @@ bootstrap/arm-1/github-env.sh rotate-token  # new service token, then push
   `arm-1-ci-ed25519.pub.old-<time>`, runs `vm-env.sh ci-user`, which replaces the
   marked key line on arm-1 (the old key stops working at once), sets
   `ARM1_SSH_PRIVATE_KEY`, and checks SSH through the tunnel when `cloudflared` is on
-  the laptop's PATH.
+  the laptop's PATH. If `rotate-key` fails after the key line was replaced on arm-1, CI
+  is cut off until `rotate-key` runs again; the owner's own login is not affected.
 - **Service token**: valid for one year from its creation (`duration = "8760h"`);
   rotate before it expires. `rotate-token` plans only the token and the policy that
   names it (`-replace` of the token, `-target` of the policy) into a plan file on

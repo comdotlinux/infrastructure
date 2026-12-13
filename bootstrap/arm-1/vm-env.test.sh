@@ -77,6 +77,18 @@ for t in usermod chown pgrep; do
   # shellcheck disable=SC2016 # expanded by the stub
   printf '#!/usr/bin/env bash\necho "$*" >>"$LOG/%s.args"\n' "$t" >"$tmp/bin/$t"
 done
+# grep on authorized_keys: FAKE_GREP=fail makes grep -v fail with a read error (exit 2),
+# FAKE_GREP=drop makes it lose the first line; otherwise the real grep runs.
+real_grep=$(command -v grep)
+cat >"$tmp/bin/grep" <<EOF
+#!/usr/bin/env bash
+if [[ \${FAKE_GREP:-} && \$1 == -v && \${*: -1} == */authorized_keys ]]; then
+  [[ \$FAKE_GREP == fail ]] && { echo "grep: read error" >&2; exit 2; }
+  "$real_grep" "\$@" | tail -n +2
+  exit 0
+fi
+exec "$real_grep" "\$@"
+EOF
 chmod +x "$tmp/bin/"* "$tmp/run.sh"
 printf 'export ARM1_SSH=user@vm.example.org\n' >"$tmp/conf/arm-1.vars"
 # The CI public key, as github-env.sh rotate-key leaves it in the config directory.
@@ -178,6 +190,19 @@ check 0 "remove-ci-key, ubuntu" remove-ci-key
 check 0 "remove-ci-key, ubuntu, again" remove-ci-key
 grep -q 'no CI key installed' "$tmp/out" || fail "second remove-ci-key did not say so"
 [[ $(<"$ak") == "$owner_keys" ]] || fail "second remove-ci-key changed the file"
+
+# A failing or short grep -v must leave the owner's authorized_keys as it is.
+cp "$ak" "$tmp/ak.before"
+FAKE_GREP=fail check 1 "ci-user, grep read error" ci-user
+cmp -s "$ak" "$tmp/ak.before" || fail "authorized_keys changed after a grep read error"
+FAKE_GREP=drop check 1 "ci-user, a line lost" ci-user
+cmp -s "$ak" "$tmp/ak.before" || fail "authorized_keys changed although a line was lost"
+check 0 "ci-user, ubuntu, before remove failures" ci-user
+cp "$ak" "$tmp/ak.before"
+FAKE_GREP=fail check 1 "remove-ci-key, grep read error" remove-ci-key
+cmp -s "$ak" "$tmp/ak.before" || fail "authorized_keys changed after a grep read error on remove"
+FAKE_GREP=drop check 1 "remove-ci-key, a line lost" remove-ci-key
+cmp -s "$ak" "$tmp/ak.before" || fail "authorized_keys changed although a line was lost on remove"
 
 reset
 check 1 "ci-user, ubuntu missing" ci-user

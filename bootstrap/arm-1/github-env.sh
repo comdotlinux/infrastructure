@@ -135,11 +135,13 @@ case $cmd in
     # goes to a file, is shown, and only that file is applied. The old token stops
     # working before push ends: no CI job may be in flight.
     dir=$(tmpfs_dir)
+    plan="$dir/rotate-token.tfplan"
+    trap '[[ ! -e $plan ]] || rm -f "$plan"' EXIT
     "$run" plan -replace=cloudflare_zero_trust_access_service_token.ci \
-      -target=cloudflare_zero_trust_access_policy.ci -out="$dir/rotate-token.tfplan"
+      -target=cloudflare_zero_trust_access_policy.ci -out="$plan"
     read -rp "Apply this plan? [y/N] " answer
     [[ $answer == y ]] || die "not applied"
-    "$run" apply "$dir/rotate-token.tfplan"
+    "$run" apply "$plan"
     push
     ;;
 esac

@@ -149,11 +149,14 @@ no_private_key_on_disk "rotate-key with check"
 
 STDIN="$tmp/no" check 1 "rotate-token, plan not confirmed" rotate-token
 grep -q '^apply' "$log/run.args" && fail "applied although not confirmed"
+plans=("$runtime"/arm-1-ci.*/rotate-token.tfplan)
+[[ ! -e ${plans[0]} ]] || fail "plan file left on tmpfs after a refusal"
 STDIN="$tmp/yes2" check 0 "rotate-token" rotate-token
 plan_line=$(head -n 1 "$log/run.args")
 [[ $plan_line == "plan -replace=cloudflare_zero_trust_access_service_token.ci -target=cloudflare_zero_trust_access_policy.ci -out=$runtime/"*/rotate-token.tfplan ]] ||
   fail "rotate-token did not plan the token and its policy to a file on tmpfs: $plan_line"
 [[ $(sed -n 2p "$log/run.args") == "apply ${plan_line##*-out=}" ]] || fail "rotate-token did not apply the plan file"
 [[ -e $log/value.ARM1_ACCESS_CLIENT_SECRET ]] || fail "rotate-token did not push"
+[[ ! -e ${plan_line##*-out=} ]] || fail "plan file left on tmpfs"
 
 exit "$failures"
