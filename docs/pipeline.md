@@ -45,7 +45,10 @@ fork check and no commenter permission check; these guards are ours:
    unless the job was requested by the repository owner (`$GITHUB_REPOSITORY_OWNER`),
    the pull request's head repository is this repository, and the spec's commit and
    branch are the pull request's current head SHA and head branch. Missing fields or
-   API errors also fail. The workflow file itself is read from the pull request
+   API errors also fail. For an allowed job it writes a summary onto the run page
+   (command, effect, project, pull request, commit, requester): read it before
+   approving, because GitHub's approval dialog shows none of this. Only an exact
+   `digger plan` is described as read-only. The workflow file itself is read from the pull request
    branch; only accounts with write access can create or change branches here, and
    merged branches are deleted automatically.
 2. **GitHub environment `production`** holds every secret and requires the owner's
