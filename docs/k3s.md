@@ -1,8 +1,8 @@
 # k3s on arm-1
 
-`stacks/k3s` installs single-node k3s on arm-1 and upgrades it. Status: written,
-tested with stubs (`stacks/k3s/install-k3s.test.sh`); not yet run. Nothing below has
-run against arm-1.
+`stacks/k3s` installs single-node k3s on arm-1 and upgrades it. Status: planned and
+applied through Digger on a pull request (2026-12-13), tested with stubs
+(`stacks/k3s/install-k3s.test.sh`). The install has run; an upgrade has not.
 
 ## How it runs
 
@@ -175,10 +175,23 @@ runner's file and are gone with the runner.
 plan fails without `ARM1_KUBE_HOSTNAME`, the apply without the other `ARM1_*`
 secrets.
 
+## Tested
+
+On 2026-12-13, through Digger on a pull request:
+
+- k3s v1.37.3+k3s1 installed; the node is Ready at that version.
+- Traefik is a ClusterIP service; no service of type LoadBalancer or NodePort.
+- The three firewall rules are in the running rules and in the saved rules file.
+- From outside, ports 6443, 10250, 80, 443 and one port in the NodePort range are
+  closed.
+- `scripts/arm1-ssh.sh` from a GitHub-hosted runner through the tunnel.
+- The apply log held no OCIDs, no hostnames and no `Refreshing state` lines.
+
 ## Not yet tested
 
-- Anything on arm-1: the firewall change, the install, the config, the node.
-- SSH from a GitHub runner through the tunnel (OpenSSH 9.6 on `ubuntu-24.04`).
-- Whether pods reach services without a rule for `10.43.0.0/16`, and that `cni0` is
-  the bridge name on arm-1.
+- A k3s upgrade by a version bump.
+- The kubeconfig path for later stacks (not built).
+- Workloads in the cluster. Pod-to-service traffic under the narrowed rules is so far
+  shown only by the system pods running: CoreDNS, metrics-server, Traefik and
+  local-path-provisioner. Not checked: that `cni0` is the bridge name on arm-1.
 - That GitHub masks every line of the multi-line `ARM1_SSH_PRIVATE_KEY` in the log.

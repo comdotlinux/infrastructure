@@ -20,9 +20,9 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | `bootstrap/state`: Oracle Vault secret store, vault quota                      | applied; holds no secrets yet                                                                                                                    |
 | `bootstrap/state/github-env.sh`: sets and rotates the pipeline secrets         | `push` run: `production` holds 13 secrets. `rotate-*` not yet run                                                                                |
 | `bootstrap/micro-1`: tunnel, DNS, Digger backend on Docker Compose             | applied; backend receives webhooks through the tunnel                                                                                            |
-| `bootstrap/arm-1`: CI tunnel to arm-1 (SSH, k3s API), Access service token     | written, tested with stubs; not yet applied                                                                                                      |
+| `bootstrap/arm-1`: CI tunnel to arm-1 (SSH, k3s API), Access service token     | applied from the laptop; SSH through the tunnel used from the laptop and a GitHub runner                                                         |
 | `stacks/oci`: existing VMs, network, quotas, budget                            | imported from the laptop; planned and applied through the pipeline, no changes                                                                   |
-| `stacks/k3s`: k3s on arm-1 over the CI tunnel, firewall rules for pods         | written, tested with stubs; not yet run                                                                                                          |
+| `stacks/k3s`: k3s on arm-1 over the CI tunnel, firewall rules for pods         | planned and applied through the pipeline: k3s v1.37.3+k3s1, node Ready; upgrade not yet run                                                      |
 | CloudNativePG, authentik, Google sign-in (milestone 2)                         | planned                                                                                                                                          |
 
 ## Architecture
@@ -37,12 +37,12 @@ flowchart LR
       digger --> pg1[(postgres)]
     end
     subgraph arm[arm-1: A1.Flex, 4 OCPU, 24 GB]
-      k3s[k3s<br/>stacks/k3s: written, not yet run] --> traefik[Traefik<br/>ClusterIP]
+      k3s[k3s<br/>stacks/k3s: applied] --> traefik[Traefik<br/>ClusterIP]
       traefik --> ak[authentik]
       ak --> cnpg[(CloudNativePG<br/>PostgreSQL 19)]
       traefik --> apps[apps behind<br/>authentik outpost]
       cfd2[cloudflared]
-      cfd3[cloudflared arm-1-ci<br/>written, not yet applied] --> sshd[sshd :22<br/>CI key, loopback only]
+      cfd3[cloudflared arm-1-ci<br/>applied] --> sshd[sshd :22<br/>CI key, loopback only]
       cfd3 -.->|k3s API, later| k3s
       sshd -.->|install-k3s.sh| k3s
     end
@@ -67,14 +67,14 @@ flowchart LR
   ([docs/pipeline.md](docs/pipeline.md#micro-1-tunnel)).
 - **GitHub Actions** hosted runners run `tofu plan` and `tofu apply`. They never run
   inside the cluster, because OpenTofu is what builds the cluster.
-- **arm-1** will run k3s, CloudNativePG and authentik (milestone 2, planned).
-  GitHub runners will reach its SSH and k3s API through a second tunnel, `arm-1-ci`,
-  that Cloudflare Access opens only for one service token
-  ([docs/bootstrap.md](docs/bootstrap.md#bootstraparm-1); written, not yet applied).
+- **arm-1** runs k3s; CloudNativePG and authentik follow (milestone 2, planned).
+  GitHub runners reach its SSH through a second tunnel, `arm-1-ci`, that Cloudflare
+  Access opens only for one service token; the k3s API path is for later stacks
+  ([docs/bootstrap.md](docs/bootstrap.md#bootstraparm-1); applied).
   `stacks/k3s` installs and upgrades k3s over that SSH path: a pinned release,
   checked by SHA-256, Traefik as a ClusterIP service, no ServiceLB, and three
-  firewall rules for the pod network ([docs/k3s.md](docs/k3s.md); written, not yet
-  run).
+  firewall rules for the pod network ([docs/k3s.md](docs/k3s.md); applied through
+  the pipeline).
 - **Ingress** uses Cloudflare tunnels: `cloudflared` connects outbound, so no inbound
   port other than SSH is open on either VM. Every tunnel runs with `--post-quantum`.
 - **State** lives in an Object Storage bucket through its S3-compatible API,
@@ -178,7 +178,7 @@ None are in this repository. Every OpenTofu variable or output that carries one 
 - **GitHub `production` environment**: the 13 values a Digger job needs before it
   can reach OCI (three real secrets, the rest identifiers kept out of public logs),
   set by `bootstrap/state/github-env.sh`. Seven more for CI access to arm-1, read by
-  the Digger job for `stacks/k3s` (`bootstrap/arm-1/github-env.sh`, not yet run).
+  the Digger job for `stacks/k3s` (`bootstrap/arm-1/github-env.sh`, run).
 - **Oracle Vault** (`bootstrap/state`, applied, empty): every other secret, in a free
   shared vault with a software-protected key.
 - `micro-1` keeps its own local `secrets.env`.

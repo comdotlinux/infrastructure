@@ -103,9 +103,11 @@ the GitHub App and install the access policy; see
 
 ## `bootstrap/arm-1`
 
-Written, tested with stubs; not yet applied. It makes the one path through which
-GitHub-hosted runners reach arm-1 without an inbound port: SSH now (k3s install and
-upgrades by `stacks/k3s`, written, not yet run), the k3s API later.
+Applied from the laptop (2026-12-13), tested with stubs. It makes the one path
+through which GitHub-hosted runners reach arm-1 without an inbound port: SSH now (k3s
+install and upgrades by `stacks/k3s`; the install has run), the k3s API later.
+Without the service token both hostnames answer 401. Login and sudo through the
+tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.1.
 
 - `main.tf` (laptop, through `bootstrap/arm-1/run.sh`): a second tunnel, `arm-1-ci`,
   with two routes, the SSH hostname to `ssh://localhost:22` and the Kubernetes API
@@ -161,8 +163,10 @@ port 7844 with no HTTP/2 fallback: if outbound UDP is blocked, the tunnel stays 
 - The service runs with a dynamic user, `NoNewPrivileges=yes`, no capabilities,
   `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectKernelLogs`, address
   families `AF_INET AF_INET6 AF_UNIX AF_NETLINK` (netlink: Go reads the interface
-  list through it) and `SystemCallFilter=@system-service`. Not yet run under these
-  settings: if cloudflared fails to start, `journalctl -u cloudflared-arm-1` names
+  list through it) and `SystemCallFilter=@system-service`. It runs under these
+  settings on arm-1, with the pinned, checksum-verified binary, over QUIC with
+  `--post-quantum`, and its own Access check accepts the service token. If
+  cloudflared fails to start after a change, `journalctl -u cloudflared-arm-1` names
   the setting.
 
 ### The CI login user
