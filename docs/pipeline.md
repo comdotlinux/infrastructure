@@ -28,6 +28,26 @@ through Digger on 2026-12-13, with no changes. What has run and what has not:
 Digger settings (`digger.yml`): pull request locks, apply only when the pull request
 is mergeable and not diverged, no apply after merge, no draft pull requests.
 
+## Projects
+
+`digger.yml` has two projects, each with its own state key in the same bucket and the
+same state and plan encryption:
+
+- `oci` (`stacks/oci`): VMs, network, quotas, budget. Planned and applied.
+- `k3s` (`stacks/k3s`): k3s on arm-1 over SSH through the `arm-1-ci` tunnel
+  ([k3s.md](k3s.md)). Written, not yet planned or applied.
+
+Before the Digger step, the job installs `cloudflared` (release binary pinned by
+version and SHA-256, the same version as on arm-1) into `$RUNNER_TEMP/bin`, copies
+`scripts/arm1-ssh.sh` from the default branch's checkout (`.trusted`) next to it, and
+puts that directory on `PATH`. The Digger step gets `TF_VAR_kube_hostname` and the
+values `arm1-ssh.sh` reads, from the `ARM1_*` secrets; the service token under
+cloudflared's names `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`. These
+reach the jobs of both projects: Digger runs one workflow for every project.
+After the Digger step, `k3s install log` prints `$RUNNER_TEMP/k3s-install.log`, if a
+k3s install ran, into the job log, where GitHub masks the secrets; the plan and apply
+comments carry only one fixed line from the install.
+
 Plans and applies run with `-concise`, so the public job log has no
 "Refreshing state... [id=...]" line per resource. Known exception: the plan comment
 shows the provider-computed `id` (an OCID) of each resource that the plan changes.
@@ -204,6 +224,9 @@ Not yet tested live:
   run held for approval lists as `waiting` to the API, whether the workflow token
   can cancel it, and whether a cancel leaves the Digger lock held.
 - `github-env.sh rotate-*`.
+- `stacks/k3s` in the pipeline: plan, apply, cloudflared on the runner, SSH from a
+  runner through the tunnel, and the masking of the install log
+  ([k3s.md](k3s.md#not-yet-tested)).
 - The least-privilege OCI access of the CI service user beyond plan and apply: that
   it cannot create or delete the resources of `stacks/oci`, manage secrets outside
   the one vault, or hold API keys, auth tokens or passwords.

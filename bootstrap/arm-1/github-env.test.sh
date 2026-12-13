@@ -111,6 +111,10 @@ want='ARM1_ACCESS_CLIENT_ID ARM1_ACCESS_CLIENT_SECRET ARM1_KUBE_HOSTNAME ARM1_SS
 got=$(cd "$log" && printf '%s\n' value.* | cut -d. -f2 | LC_ALL=C sort | tr '\n' ' ')
 [[ $got == "$want " ]] || fail "push set [$got], want [$want]"
 grep '^secret set' "$log/gh.args" | grep -vq -- '--env production --repo owner/repo$' && fail "a secret set call lacks --env production --repo owner/repo"
+# digger_workflow.yml reads exactly what push and rotate-key set.
+wf=$(grep -oE 'secrets\.ARM1_[A-Z0-9_]+' "$here/../../.github/workflows/digger_workflow.yml" | cut -d. -f2 | LC_ALL=C sort -u | tr '\n' ' ')
+[[ $wf == "${want/ARM1_SSH_HOST_KEY/ARM1_SSH_HOST_KEY ARM1_SSH_PRIVATE_KEY} " ]] ||
+  fail "the workflow reads [$wf], push and rotate-key set [$want ARM1_SSH_PRIVATE_KEY]"
 for pair in ARM1_SSH_HOSTNAME=var-ssh ARM1_KUBE_HOSTNAME=var-kube ARM1_SSH_USER=ubuntu \
   ARM1_ACCESS_CLIENT_ID=out-ci_client_id ARM1_ACCESS_CLIENT_SECRET=out-ci_client_secret; do
   [[ $(<"$log/value.${pair%%=*}") == "${pair#*=}" ]] || fail "wrong value for ${pair%%=*}"

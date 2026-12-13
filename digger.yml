@@ -9,3 +9,9 @@ projects:
     dir: stacks/oci
     opentofu: true
     apply_requirements: [mergeable, undiverged]
+
+  # k3s on arm-1 over SSH through the arm-1-ci tunnel (docs/k3s.md).
+  - name: k3s
+    dir: stacks/k3s
+    opentofu: true
+    apply_requirements: [mergeable, undiverged]

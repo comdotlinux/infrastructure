@@ -69,8 +69,9 @@ FAKE_FAIL_OUTPUT=oidc_client_id check 1 "failing tofu output" push
 [[ ! -e $log/value.OCI_CLIENT_ID ]] || fail "secret set although its value could not be read"
 
 check 0 "push" push
-# The workflow's secrets.* names, and the names push set, must be the same list.
-want=$(grep -oE 'secrets\.[A-Z0-9_]+' "$workflow" | cut -d. -f2 | sort -u)
+# The workflow's secrets.* names, and the names push set, must be the same list. The
+# ARM1_* names belong to bootstrap/arm-1/github-env.sh and are checked by its test.
+want=$(grep -oE 'secrets\.[A-Z0-9_]+' "$workflow" | cut -d. -f2 | grep -v '^ARM1_' | sort -u)
 got=$(cd "$log" && printf '%s\n' value.* | cut -d. -f2 | sort)
 if [[ $want == "$got" ]]; then ok "push sets exactly the workflow's secrets"
 else fail "push sets [${got//$'\n'/ }] but the workflow reads [${want//$'\n'/ }]"; fi
