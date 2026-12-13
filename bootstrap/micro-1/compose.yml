@@ -46,7 +46,7 @@ services:
     logging: *logging
 
   web:
-    image: ghcr.io/diggerhq/digger_backend:v0.6.157@sha256:4ffa8f0a4fe068c237d8c5cb3a64c8f91175de05b86c6553dc370764c808a9b1
+    image: ghcr.io/diggerhq/digger_backend:v0.6.157@sha256:b8a684cb75821b626b2c534bede9806bc33dfbcc5c729bb9fe24d9f060ef4d4a
     restart: unless-stopped
     depends_on:
       postgres:
