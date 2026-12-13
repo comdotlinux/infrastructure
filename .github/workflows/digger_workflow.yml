@@ -1,13 +1,20 @@
 # Digger plan/apply jobs. The Digger backend starts this workflow with
-# workflow_dispatch; only accounts with write access can do that.
+# workflow_dispatch on the pull request's head branch, so this file is read from that
+# branch, not from main. Only accounts with write access can create or change branches
+# in this repository (fork pull requests live in the fork), and merged branches are
+# deleted automatically. The guard and login scripts below always come from main.
 #
 # Guards, in order:
-#   1. `environment: production` holds every secret and has a required reviewer, so
-#      GitHub waits for the owner's approval before the job starts.
-#   2. scripts/digger-guard.sh (from main, not from the pull request) refuses fork
-#      pull requests. Its step has no secret in its environment.
-#   3. The Digger CLI checks the backend's OPA access policy (owner login only).
-#   4. OCI accepts the OIDC token only for repo:<this repo>:environment:production.
+#   1. The `guard` job (no secret, no environment) runs scripts/digger-guard.sh from
+#      main: the owner requested the job, for a pull request from a branch of this
+#      repository, at its current head commit. It reads the spec from the event file.
+#   2. `environment: production` holds every secret and has a required reviewer, so
+#      GitHub waits for the owner's approval before the Digger job starts.
+#   3. scripts/digger-mask.sh masks the Digger job token and backend hostname before
+#      any step puts the spec into its environment, which GitHub prints in the log.
+#   4. The Digger CLI checks the backend's OPA access policy (owner login only).
+#   5. OCI accepts the OIDC token only for repo:<this repo>:environment:production
+#      with the audience requested by scripts/oci-oidc-login.sh.
 name: Digger Workflow
 
 on: # zizmor: ignore[concurrency-limits] a group would drop queued Digger jobs; Digger PR locks serialise state access
@@ -23,13 +30,31 @@ run-name: "${{ inputs.run_name }}"
 permissions: {}
 
 jobs:
+  guard:
+    name: Guard
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # trusted checkout
+      pull-requests: read # pull request head repository, SHA and ref
+    steps:
+      - name: Check out default branch for the guard
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Guard - owner only, no forks, PR head commit only
+        run: scripts/digger-guard.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   digger-job:
     name: Digger
+    needs: guard
     runs-on: ubuntu-24.04
     environment: production
     permissions:
-      contents: write # Digger merges pull requests
-      actions: write # plan persistence as artifacts
+      contents: read # Digger fetches the job's commit and reads the repository
       id-token: write # GitHub OIDC token for OCI
       pull-requests: write # plan and apply comments
       issues: read # Digger checks whether a number is a PR or an issue
@@ -42,20 +67,18 @@ jobs:
         with:
           persist-credentials: false
 
-      # Guard and login scripts always come from the default branch, never from the
+      # Mask and login scripts always come from the default branch, never from the
       # dispatched ref or the pull request.
-      - name: Check out default branch for the guard
+      - name: Check out default branch for the trusted scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           path: .trusted
           persist-credentials: false
 
-      - name: Guard - refuse fork pull requests
-        run: .trusted/scripts/digger-guard.sh
-        env:
-          DIGGER_SPEC: ${{ inputs.spec }}
-          GH_TOKEN: ${{ github.token }}
+      # First step that reads the spec; it reads it from the event file, not from env.
+      - name: Mask spec credentials
+        run: .trusted/scripts/digger-mask.sh
 
       - name: OCI login (GitHub OIDC to session token)
         run: .trusted/scripts/oci-oidc-login.sh
@@ -83,6 +106,9 @@ jobs:
           AWS_REGION: ${{ secrets.OCI_REGION }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.STATE_S3_ENDPOINT }}
           TF_CLI_ARGS_init: -backend-config=bucket=${{ secrets.STATE_BUCKET }}
+          # No "Refreshing state... [id=...]" lines: they print the OCID of every
+          # resource in the public job log.
+          TF_CLI_ARGS_plan: -concise
           # Stack variables, all `sensitive` in the code.
           TF_VAR_state_passphrase: ${{ secrets.STATE_PASSPHRASE }}
           TF_VAR_region: ${{ secrets.OCI_REGION }}
