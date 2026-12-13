@@ -272,10 +272,12 @@ writes anything to arm-1. Afterwards `bootstrap/arm-1/vm-env.sh check` must prin
   authentik-server authentik-worker`. authentik cannot reach the database between the
   password change and the restart. Not yet performed.
 - **akadmin password**: change it in authentik and in the password manager. The hash
-  in `authentik-bootstrap` and its Vault copy are read on the first start only and
-  then describe the first password; the owner may delete the Secret afterwards
-  (`stacks/authentik` references it as optional). `restore-secrets` would create it
-  again from the Vault, which is harmless after the first start.
+  in `authentik-bootstrap` and its Vault copy then describe the first password only.
+  Both stay: `stacks/authentik` requires the Secret, so authentik never starts
+  without a bootstrap password and an open initial setup. authentik applies the hash
+  only while the instance is not yet set up ("Only read on the first startup",
+  authentik docs, "Automated install"; `authentik/core/setup/signals.py` skips it
+  once setup is done), so an old hash never resets the password.
 
 ## Oracle Vault
 
