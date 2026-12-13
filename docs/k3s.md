@@ -31,9 +31,11 @@ the script runs again, when the version, a sum, the script or the hostname chang
    binary) and `INSTALL_K3S_FORCE_RESTART=true` (a changed config takes effect). It
    writes the `k3s` systemd service and restarts k3s.
 6. Waits until the node reports the pinned version (`kubeletVersion`) and `Ready`,
-   then until the `traefik` service exists; fails unless it is `ClusterIP` and unless
-   `kube-system` has no `LoadBalancer` or `NodePort` service. Each wait: 60 tries,
-   5 seconds apart.
+   then until the `traefik` service is `ClusterIP` (it may briefly have another type
+   before the setting is applied); then fails if `kube-system` has a `LoadBalancer`
+   or `NodePort` service. Each wait: 60 tries, 5 seconds apart; every `kubectl` call
+   has a 10-second request timeout. A failing command prints
+   `install-k3s: failed at line <n>`, counted from the first line sent on stdin.
 
 Pins in `stacks/k3s/main.tf`: k3s `v1.37.3+k3s1` (stable channel on 2026-12-13). The
 binary's sum is the `k3s-arm64` line of the release's `sha256sum-arm64.txt`, equal
@@ -158,7 +160,9 @@ provisioner's command text and one fixed line.
 
 What ssh and the script print goes to `$RUNNER_TEMP/k3s-install.log` on the runner.
 The step `k3s install log` prints only its lines that start with `install-k3s:`,
-`firewall:` or the installer's `[INFO]`, each followed by a space, never ssh, cloudflared or sudo messages,
+`firewall:` or the installer's `[INFO]`, `[WARN]` or `[ERROR]`, each followed by a
+space (no message of the pinned `install.sh` names a host or address for a server
+install), never ssh, cloudflared or sudo messages,
 which can name the host, the team domain or the host key. The script prints no node
 token, kubeconfig or hostname. The full output of the script stays in
 `/var/log/k3s-install.log` on arm-1; ssh and cloudflared messages exist only in the

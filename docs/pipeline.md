@@ -46,7 +46,8 @@ cloudflared's names `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`.
 `ARM1_*` secrets are available to every Digger job, including the `oci` project's.
 After the Digger step, `k3s install log` prints from `$RUNNER_TEMP/k3s-install.log`,
 if a k3s install ran, only the lines with the fixed prefixes of the install script
-and the k3s installer, never ssh or cloudflared messages; the plan and apply comments
+and the k3s installer, never ssh or cloudflared messages. The job times out after 30
+minutes, counted from the approval; the plan and apply comments
 carry nothing from the install but one fixed line on failure
 ([k3s.md](k3s.md#what-is-public)).
 

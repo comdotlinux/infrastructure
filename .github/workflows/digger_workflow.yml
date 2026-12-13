@@ -57,6 +57,9 @@ jobs:
     needs: guard
     runs-on: ubuntu-24.04
     environment: production
+    # Counted from the approval. A first k3s install should take a few minutes; its two
+    # waits (node, Traefik) each give up after 60 tries of at most 15 seconds.
+    timeout-minutes: 30
     permissions:
       contents: read # Digger fetches the job's commit and reads the repository
       id-token: write # GitHub OIDC token for OCI
@@ -148,13 +151,15 @@ jobs:
 
       # What the k3s install printed (stacks/k3s keeps it out of the public plan and
       # apply comment). This log is public: only lines with the fixed prefixes of
-      # install-k3s.sh and of the k3s installer, never ssh, cloudflared or sudo text,
-      # which can name the host, the team domain or the host key.
+      # install-k3s.sh and of the k3s installer ([INFO], [WARN], [ERROR]: none of the
+      # pinned install.sh messages names a host or address for a server install),
+      # never ssh, cloudflared or sudo text, which can name the host, the team domain or
+      # the host key.
       - name: k3s install log
         if: always()
         run: |
           log="$RUNNER_TEMP/k3s-install.log"
           if [[ ! -f $log ]]; then echo "no k3s install in this job"; exit 0; fi
-          grep -E '^(install-k3s: |firewall: |\[INFO\] )' "$log" ||
+          grep -E '^(install-k3s: |firewall: |\[(INFO|WARN|ERROR)\] )' "$log" ||
             echo "no line from install-k3s.sh: the SSH connection failed before it ran"
           echo "Full output of the script: /var/log/k3s-install.log on arm-1. ssh and cloudflared messages are not shown."

@@ -34,6 +34,7 @@ case $1 in
   */install.sh) cp "$FAKE_INSTALLER" "$out" ;;
   *) exit 22 ;;
 esac
+[[ -z ${FAKE_CURL_FAIL:-} ]] || exit 22
 EOF
 printf '#!/usr/bin/env bash\necho aarch64\n' >"$tmp/bin/uname"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/bin/sleep"
@@ -41,16 +42,19 @@ chmod +x "$tmp/bin/"*
 
 # Fake k3s: logs its arguments and answers the script's kubectl queries. FAKE_NODE
 # (default "$K3S_VERSION True"), FAKE_TRAEFIK (Service type, default ClusterIP, "none":
-# no such service) and FAKE_SVC_TYPES (kube-system Service types) change the answers.
+# no such service), FAKE_TRAEFIK_LB (number of first queries that see LoadBalancer)
+# and FAKE_SVC_TYPES (kube-system Service types) change the answers.
 cat >"$tmp/fix/k3s" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$LOG/k3s.args"
 case "$*" in
-  "kubectl get nodes "*) echo "${FAKE_NODE-$K3S_VERSION True}" ;;
-  "kubectl -n kube-system get service traefik "*)
+  "kubectl --request-timeout=10s get nodes "*) echo "${FAKE_NODE-$K3S_VERSION True}" ;;
+  "kubectl --request-timeout=10s -n kube-system get service traefik "*)
+    echo x >>"$LOG/traefik.queries"
+    if [[ $(wc -l <"$LOG/traefik.queries") -le ${FAKE_TRAEFIK_LB:-0} ]]; then printf LoadBalancer; exit 0; fi
     [[ ${FAKE_TRAEFIK:-} != none ]] || exit 1
     printf '%s' "${FAKE_TRAEFIK:-ClusterIP}" ;;
-  "kubectl -n kube-system get services "*) printf '%s\n' ${FAKE_SVC_TYPES:-ClusterIP ClusterIP} ;;
+  "kubectl --request-timeout=10s -n kube-system get services "*) printf '%s\n' ${FAKE_SVC_TYPES:-ClusterIP ClusterIP} ;;
   *) exit 2 ;;
 esac
 EOF
@@ -189,6 +193,7 @@ for e in INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_FORCE_RESTART=true "INSTALL_
   grep -qxF "$e" "$root/log/installer.env" || fail "installer without $e"
 done
 grep -q 'kubeletVersion' "$root/log/k3s.args" || fail "node version not awaited"
+grep '^kubectl' "$root/log/k3s.args" | grep -vq -- '^kubectl --request-timeout=10s ' && fail "a kubectl call without --request-timeout=10s"
 grep -q 'kube.example.org' "$root/out" "$root/var/log/k3s-install.log" && fail "host name printed"
 grep -q 'Traefik is ClusterIP' "$root/var/log/k3s-install.log" || fail "no log on the VM"
 grep -vqE '^(install-k3s|firewall): ' "$root/out" && fail "a line without a fixed prefix: $(grep -vE '^(install-k3s|firewall): ' "$root/out" | head -n 1)"
@@ -259,7 +264,14 @@ FAKE_NODE="$K3S_VERSION False" run 1 "node at the version, not Ready"
 fresh "$tmp/fix/running" "$tmp/fix/rules.v4"
 FAKE_TRAEFIK=none run 1 "Traefik service never appears"
 fresh "$tmp/fix/running" "$tmp/fix/rules.v4"
-FAKE_TRAEFIK=LoadBalancer run 1 "Traefik is a LoadBalancer"
+FAKE_TRAEFIK=LoadBalancer run 1 "Traefik is a LoadBalancer throughout"
+fresh "$tmp/fix/running" "$tmp/fix/rules.v4"
+FAKE_TRAEFIK_LB=3 run 0 "Traefik a LoadBalancer for 3 tries, then ClusterIP"
+[[ $(wc -l <"$root/log/traefik.queries") == 4 ]] || fail "Traefik not queried until ClusterIP"
+fresh "$tmp/fix/running" "$tmp/fix/rules.v4"
+FAKE_CURL_FAIL=1 run 1 "download fails"
+grep -q '^install-k3s: failed at line [0-9]' "$root/out" || fail "no line number for a failing command"
+nothing_changed "download fails"
 for t in NodePort LoadBalancer; do
   fresh "$tmp/fix/running" "$tmp/fix/rules.v4"
   FAKE_SVC_TYPES="ClusterIP $t" run 1 "a $t service in kube-system"

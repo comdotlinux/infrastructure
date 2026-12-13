@@ -15,7 +15,10 @@
 # output stays in /var/log/k3s-install.log on arm-1.
 #
 # ROOT prefixes every path and is empty on arm-1; only install-k3s.test.sh sets it.
-set -euo pipefail
+set -Eeuo pipefail
+# A failing command names its line (counted from the first line sent on stdin, one
+# more than in this file); -E makes the trap fire inside functions too.
+trap 'echo "install-k3s: failed at line $LINENO" >&2' ERR
 
 root=${ROOT:-}
 die() { echo "install-k3s: $*" >&2; exit 1; }
@@ -157,23 +160,23 @@ spec:
   local i state
   for i in $(seq 60); do
     # One node: its kubelet version and Ready status, for example "v1.37.3+k3s1 True".
-    state=$("$bin" kubectl get nodes -o jsonpath='{range .items[*]}{.status.nodeInfo.kubeletVersion} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' 2>/dev/null) || true
+    state=$("$bin" kubectl --request-timeout=10s get nodes -o jsonpath='{range .items[*]}{.status.nodeInfo.kubeletVersion} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' 2>/dev/null) || true
     [[ $state != "$K3S_VERSION True" ]] || break
     [[ $i != 60 ]] || die "node not Ready at $K3S_VERSION after 60 tries: journalctl -u k3s on arm-1"
     sleep 5
   done
   echo "install-k3s: node Ready at $K3S_VERSION"
 
-  # Traefik must come up as ClusterIP (traefik-config.yaml); the packaged chart creates
-  # its service a while after k3s starts.
+  # Traefik must come up as ClusterIP (traefik-config.yaml). The packaged chart creates
+  # its service a while after k3s starts, and it may briefly have another type before
+  # the HelmChartConfig is applied: wait for ClusterIP, fail only after the last try.
   for i in $(seq 60); do
-    state=$("$bin" kubectl -n kube-system get service traefik -o jsonpath='{.spec.type}' 2>/dev/null) || true
-    [[ -z $state ]] || break
-    [[ $i != 60 ]] || die "no Traefik service after 60 tries"
+    state=$("$bin" kubectl --request-timeout=10s -n kube-system get service traefik -o jsonpath='{.spec.type}' 2>/dev/null) || true
+    [[ $state != ClusterIP ]] || break
+    [[ $i != 60 ]] || die "Traefik service is '${state:-absent}', not ClusterIP, after 60 tries"
     sleep 5
   done
-  [[ $state == ClusterIP ]] || die "the Traefik service is of type $state, not ClusterIP"
-  state=$("$bin" kubectl -n kube-system get services -o jsonpath='{range .items[*]}{.spec.type}{"\n"}{end}') ||
+  state=$("$bin" kubectl --request-timeout=10s -n kube-system get services -o jsonpath='{range .items[*]}{.spec.type}{"\n"}{end}') ||
     die "cannot list the kube-system services"
   ! grep -qxE 'LoadBalancer|NodePort' <<<"$state" || die "kube-system has a LoadBalancer or NodePort service"
   echo "install-k3s: $K3S_VERSION running; Traefik is ClusterIP; no LoadBalancer or NodePort in kube-system"
