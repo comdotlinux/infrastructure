@@ -23,7 +23,7 @@ variable "tenancy_ocid" {
 }
 
 variable "identity_domain_url" {
-  description = "URL of the identity domain that holds the service users, the app and the trust."
+  description = "URL of the identity domain that holds the users, the app and the trust."
   type        = string
   sensitive   = true
 }

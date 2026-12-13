@@ -1,10 +1,10 @@
 # Run once from the owner's laptop. Creates:
 #   - the state bucket (Standard tier, versioned, private)
-#   - a service user that holds the S3 Customer Secret Key, limited to that bucket
+#   - a user that holds the S3 Customer Secret Key, limited to that bucket
 #   - a service user that GitHub Actions impersonates after the OIDC token exchange
 #   - the confidential app whose client id/secret authorises the token exchange
 #   - the identity propagation trust: GitHub OIDC tokens for one repo + environment only
-#   - IAM policies for both service users
+#   - IAM policies for both users
 #   - the secret store: a shared vault with a software-protected master key
 #   - a quota that forbids paid Virtual Private Vaults
 
@@ -44,14 +44,23 @@ resource "oci_identity_domains_user" "state_s3" {
   idcs_endpoint = var.identity_domain_url
   schemas = [
     "urn:ietf:params:scim:schemas:core:2.0:User",
-    "urn:ietf:params:scim:schemas:oracle:idcs:extension:user:User",
     "urn:ietf:params:scim:schemas:oracle:idcs:extension:capabilities:User",
   ]
   user_name   = "tofu-state-s3"
   description = "Holds the S3 Customer Secret Key for the OpenTofu state bucket only"
 
-  urnietfparamsscimschemasoracleidcsextensionuser_user {
-    service_user = true
+  # Not a service user: Oracle refuses canUseCustomerSecretKeys on service users.
+  # No password and no console capability, so nobody can sign in as it.
+  name {
+    family_name = "tofu-state-s3"
+  }
+
+  # The domain demands a primary email. `.invalid` (RFC 2606) can never receive
+  # mail, so no password reset or activation link can reach anyone.
+  emails {
+    value   = "tofu-state-s3@example.invalid"
+    type    = "work"
+    primary = true
   }
 
   urnietfparamsscimschemasoracleidcsextensioncapabilities_user {
@@ -63,6 +72,12 @@ resource "oci_identity_domains_user" "state_s3" {
     can_use_db_credentials           = false
     can_use_oauth2client_credentials = false
     can_use_smtp_credentials         = false
+  }
+
+  # Oracle adds extension schemas and a recovery email on its own; without this
+  # every plan shows a change.
+  lifecycle {
+    ignore_changes = [schemas, emails]
   }
 }
 
@@ -117,6 +132,11 @@ resource "oci_identity_domains_user" "github_ci" {
     can_use_oauth2client_credentials = false
     can_use_smtp_credentials         = false
   }
+
+  # Oracle adds extension schemas on its own; without this every plan shows a change.
+  lifecycle {
+    ignore_changes = [schemas]
+  }
 }
 
 resource "oci_identity_domains_app" "github_oidc" {
@@ -134,6 +154,11 @@ resource "oci_identity_domains_app" "github_oidc" {
   based_on_template {
     value = "CustomWebAppTemplateId"
   }
+
+  # Oracle adds extension schemas on its own; without this every plan shows a change.
+  lifecycle {
+    ignore_changes = [schemas]
+  }
 }
 
 resource "oci_identity_domains_identity_propagation_trust" "github" {
@@ -148,6 +173,8 @@ resource "oci_identity_domains_identity_propagation_trust" "github" {
   oauth_clients       = [oci_identity_domains_app.github_oidc.name]
   allow_impersonation = true
   subject_type        = "User"
+  # A default read omits impersonation_service_users, which would plan as a change.
+  attribute_sets      = ["all"]
   client_claim_name   = "aud"
   client_claim_values = [local.oidc_audience]
 

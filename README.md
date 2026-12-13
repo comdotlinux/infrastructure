@@ -14,8 +14,8 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 |---|---|
 | Repository, CI lint and secret scan (`ci.yml`) | built |
 | Digger workflow, guard job, spec masking, OPA access policy, OIDC login script | written, not yet run |
-| `bootstrap/state`: state bucket, S3 key user, OIDC trust | written, not yet applied |
-| `bootstrap/state`: Oracle Vault secret store, vault quota | written, planned against the tenancy, not yet applied |
+| `bootstrap/state`: state bucket, S3 key user, OIDC trust | applied; token exchange and S3 access not yet tested |
+| `bootstrap/state`: Oracle Vault secret store, vault quota | applied; holds no secrets yet |
 | `bootstrap/micro-1`: tunnel, DNS, Digger backend on Docker Compose | written, not yet applied |
 | `stacks/oci`: existing VMs, network, quotas, budget | written, not yet imported |
 | k3s, CloudNativePG, authentik, Google sign-in (milestone 2) | planned |
@@ -40,7 +40,7 @@ flowchart LR
     end
     os[(Object Storage<br/>state + backups)]
     iam[IAM identity domain<br/>OIDC trust]
-    vault[(Oracle Vault<br/>secrets, planned)]
+    vault[(Oracle Vault<br/>secrets, empty)]
   end
   cf1 --> cfd1
   digger -->|workflow_dispatch| gha[GitHub Actions<br/>hosted runner]
@@ -156,7 +156,7 @@ Built (in this repository, checked on every pull request):
 - **Accepted risk, cost guards**: the pipeline's credentials can update the quota
   policies and the budget (not delete them). The barrier is the owner's plan review
   and approval click on the `production` environment.
-- **Least-privilege OCI access** (written, not yet applied): the CI service user can
+- **Least-privilege OCI access** (applied, not yet exercised): the CI service user can
   read and update the resources of `stacks/oci` and cannot create or delete them;
   it can manage secrets only in the one vault, with its one key; it cannot hold API keys, auth tokens or passwords. The state key holder can only
   read and write objects in the state bucket and cannot delete old state versions.
@@ -173,7 +173,7 @@ None are in this repository. Every OpenTofu variable or output that carries one 
   can reach OCI: the OIDC client id and secret, the state bucket S3 key, and the
   state encryption passphrase. They reach OpenTofu as `TF_VAR_*` and `AWS_*`
   variables.
-- **Oracle Vault** (`bootstrap/state`, written, not yet applied): every other
+- **Oracle Vault** (`bootstrap/state`, applied, empty): every other
   secret. A shared vault (`DEFAULT` type) with a software-protected AES-256 master
   key, both free; the plan fails if either is changed to a paid type. A quota
   (`no-private-vault`) forbids paid Virtual Private Vaults. The CI service user may
