@@ -44,6 +44,10 @@ puts that directory on `PATH`. The Digger step gets `TF_VAR_kube_hostname` and t
 values `arm1-ssh.sh` reads, from the `ARM1_*` secrets; the service token under
 cloudflared's names `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`. The
 `ARM1_*` secrets are available to every Digger job, including the `oci` project's.
+For a project named `platform` only (none exists yet, so the step has not run), a
+step before Digger runs `scripts/arm1-kube.sh` from `.trusted`: the k3s API on
+`127.0.0.1:6443` through the tunnel and `KUBE_CONFIG_PATH` for the helm provider
+([k3s.md](k3s.md#kubeconfig-for-later-stacks)).
 After the Digger step, `k3s install log` prints from `$RUNNER_TEMP/k3s-install.log`,
 if a k3s install ran, only the lines with the fixed prefixes of the install script
 and the k3s installer, never ssh or cloudflared messages. The job times out after 30

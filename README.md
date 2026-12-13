@@ -94,6 +94,7 @@ scripts/digger-guard.sh               App bot or owner run, owner-only, no forks
 scripts/digger-mask.sh                masks the Digger job token and backend hostname
 scripts/oci-oidc-login.sh             GitHub OIDC token -> OCI session token
 scripts/arm1-ssh.sh                   SSH to arm-1 through tunnel and Access (+ self-test); used by stacks/k3s
+scripts/arm1-kube.sh                  k3s API through tunnel and Access for a Digger job (+ self-test); not yet run
 bootstrap/state/                      laptop: state bucket, S3 key user, OIDC trust, Vault secret store
 bootstrap/state/github-env.sh         laptop: sets and rotates the production environment secrets
 bootstrap/micro-1/                    laptop + VM: tunnel, DNS, Digger backend
@@ -142,7 +143,8 @@ Built (in this repository, checked on every pull request):
 
 - **`ci.yml`**: gitleaks over the full history, `tofu fmt` and `tofu validate` per
   directory, shellcheck plus offline self-tests of the fork guard, the approval
-  timeout and watcher, the laptop helpers and the k3s install script, actionlint,
+  timeout and watcher, the laptop helpers, the k3s install script and the k3s API
+  helper, actionlint,
   zizmor (GitHub Actions static analysis, pedantic) and checkov (IaC
   misconfiguration scan). Deliberate checkov exceptions carry an inline reason.
 - **Workflows**: empty or read-only top-level permissions with per-job minimums,

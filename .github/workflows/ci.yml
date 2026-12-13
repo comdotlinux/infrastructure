@@ -85,6 +85,8 @@ jobs:
         run: bootstrap/arm-1/github-env.test.sh
       - name: arm1-ssh self-test
         run: scripts/arm1-ssh.test.sh
+      - name: arm1-kube self-test
+        run: scripts/arm1-kube.test.sh
       - name: install-k3s self-test
         run: stacks/k3s/install-k3s.test.sh
 
