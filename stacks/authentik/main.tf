@@ -32,9 +32,8 @@ locals {
   secret_env = [
     ["AUTHENTIK_SECRET_KEY", "authentik-secret-key", "AUTHENTIK_SECRET_KEY"],
     ["AUTHENTIK_WEB__BASE_URL", "authentik-env", "AUTHENTIK_WEB__BASE_URL"],
-    ["AUTHENTIK_POSTGRESQL__NAME", "${local.db}-app", "dbname"],
-    ["AUTHENTIK_POSTGRESQL__USER", "${local.db}-app", "username"],
-    ["AUTHENTIK_POSTGRESQL__PASSWORD", "${local.db}-app", "password"],
+    ["AUTHENTIK_POSTGRESQL__USER", "authentik-db-owner", "username"],
+    ["AUTHENTIK_POSTGRESQL__PASSWORD", "authentik-db-owner", "password"],
   ]
 }
 
@@ -82,7 +81,9 @@ resource "kubernetes_manifest" "db" {
       instances             = 1
       imageName             = local.postgres_image
       enableSuperuserAccess = false
-      bootstrap             = { initdb = { database = "authentik", owner = "authentik" } }
+      # The owner's password from a Secret made by bootstrap/arm-1/vm-env.sh (with a Vault
+      # copy), so CloudNativePG makes no -app Secret of its own.
+      bootstrap = { initdb = { database = "authentik", owner = "authentik", secret = { name = "authentik-db-owner" } } }
       # local-path does not enforce the size: see docs/authentik.md on pg_wal.
       storage = { size = "5Gi", storageClass = "local-path" }
       resources = {
@@ -144,6 +145,7 @@ resource "helm_release" "authentik" {
             name      = "AUTHENTIK_BOOTSTRAP_PASSWORD_HASH"
             valueFrom = { secretKeyRef = { name = "authentik-bootstrap", key = "AUTHENTIK_BOOTSTRAP_PASSWORD_HASH", optional = true } }
           },
+          { name = "AUTHENTIK_POSTGRESQL__NAME", value = "authentik" },
           { name = "AUTHENTIK_POSTGRESQL__HOST", value = "${local.db}-rw.${local.namespace}.svc" },
           { name = "AUTHENTIK_POSTGRESQL__SSLMODE", value = "verify-full" },
           { name = "AUTHENTIK_POSTGRESQL__SSLROOTCERT", value = "/postgres-ca/ca.crt" },

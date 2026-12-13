@@ -4,6 +4,9 @@ No secret is in this repository. Every OpenTofu variable or output that carries 
 secret or an account identifier is `sensitive = true`, because Digger posts plans as
 public pull request comments.
 
+How to reach authentik and its database, and how to read each of its secrets:
+[authentik.md](authentik.md#access).
+
 Secrets live in three kinds of places:
 
 - the GitHub environment `production`: only what a Digger job needs before it can
