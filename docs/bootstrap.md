@@ -80,8 +80,8 @@ Any "must be replaced" or "destroy" in that plan is a stop. Run on 2026-12-13:
 
 ## `bootstrap/micro-1`
 
-Written, not yet applied. `main.tf` (laptop, through `bootstrap/micro-1/run.sh`)
-creates the Cloudflare tunnel and DNS record; its state stays local and
+Applied; the Digger backend runs and receives webhooks. `main.tf` (laptop,
+through `bootstrap/micro-1/run.sh`) creates the Cloudflare tunnel and DNS record; its state stays local and
 encrypted. `setup.sh` runs on the VM (`sudo ./setup.sh`): swap, Docker, then
 `docker compose up -d` once the local `secrets.env` exists with mode 600. `vm-env.sh init`
 (laptop) creates that file on the VM without showing a value: random secrets are

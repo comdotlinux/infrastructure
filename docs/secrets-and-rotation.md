@@ -59,8 +59,8 @@ bootstrap/state/github-env.sh rotate-oidc                # new OIDC client secre
 `bootstrap/state/github-env.test.sh` runs in CI with stubs for `gh` and `run.sh`. It
 checks that the script sets exactly the secrets the workflow reads.
 
-Status: tested with stubs only. `push` has not yet run against the real repository,
-so the `production` environment holds no secrets yet.
+Status: `push` ran on 2026-12-13 and set the 13 secrets in the `production`
+environment. The `rotate-*` subcommands are tested with stubs only.
 
 ## When to rotate
 
