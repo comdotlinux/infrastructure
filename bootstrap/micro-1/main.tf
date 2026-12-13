@@ -56,6 +56,24 @@ variable "digger_hostname" {
   type        = string
 }
 
+variable "enable_github_app_setup" {
+  description = "Route the GitHub App setup paths (/github/setup, /github/exchange-code, /github/callback) to the backend. Set to true only while creating or installing the GitHub App, then back to false."
+  type        = bool
+  default     = false
+}
+
+locals {
+  # Paths that cloudflared forwards (Go regular expressions on the URL path), from the
+  # routes in Digger v0.6.157 backend/bootstrap/main.go:
+  #   /github/webhook  GitHub App webhook
+  #   /repos/, /orgs/  Digger CLI on the runner: policies, job status, project reports
+  # Everything else (web UI, /api, /tokens, /_internal) answers 404 at Cloudflare.
+  # The /repos/ and /orgs/ prefixes also carry the admin PUT routes for policies; those
+  # still need the admin bearer token.
+  runtime_paths = "^/(github/webhook$|repos/|orgs/)"
+  setup_paths   = "^/github/(setup|exchange-code|callback)$"
+}
+
 resource "cloudflare_zero_trust_tunnel_cloudflared" "digger" {
   account_id = var.cloudflare_account_id
   name       = "micro-1-digger"
@@ -67,15 +85,23 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "digger" {
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.digger.id
 
   config = {
-    ingress = [
-      {
+    ingress = concat(
+      var.enable_github_app_setup ? [{
         hostname = var.digger_hostname
+        path     = local.setup_paths
         service  = "http://web:3000"
-      },
-      {
-        service = "http_status:404"
-      },
-    ]
+      }] : [],
+      [
+        {
+          hostname = var.digger_hostname
+          path     = local.runtime_paths
+          service  = "http://web:3000"
+        },
+        {
+          service = "http_status:404"
+        },
+      ],
+    )
   }
 }
 
