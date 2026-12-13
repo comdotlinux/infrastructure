@@ -10,15 +10,16 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 > table below says what exists and what is still a plan. Nothing listed as
 > "planned" works yet.
 
-| Part | Status |
-|---|---|
-| Repository, CI lint and secret scan (`ci.yml`) | built |
-| Digger workflow, guard job, spec masking, OPA access policy, OIDC login script | written, not yet run |
-| `bootstrap/state`: state bucket, S3 key user, OIDC trust | applied; token exchange and S3 access not yet tested |
-| `bootstrap/state`: Oracle Vault secret store, vault quota | applied; holds no secrets yet |
-| `bootstrap/micro-1`: tunnel, DNS, Digger backend on Docker Compose | written, not yet applied |
-| `stacks/oci`: existing VMs, network, quotas, budget | imported into the remote state from the laptop; plan shows no changes. Not yet planned through the pipeline |
-| k3s, CloudNativePG, authentik, Google sign-in (milestone 2) | planned |
+| Part                                                                           | Status                                                                                                      |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| Repository, CI lint and secret scan (`ci.yml`)                                 | built                                                                                                       |
+| Digger workflow, guard job, spec masking, OPA access policy, OIDC login script | written, not yet run                                                                                        |
+| `bootstrap/state`: state bucket, S3 key user, OIDC trust                       | applied; token exchange and S3 access not yet tested                                                        |
+| `bootstrap/state`: Oracle Vault secret store, vault quota                      | applied; holds no secrets yet                                                                               |
+| `bootstrap/state/github-env.sh`: sets and rotates the pipeline secrets         | written, tested with stubs; not yet run, so `production` holds no secrets                                   |
+| `bootstrap/micro-1`: tunnel, DNS, Digger backend on Docker Compose             | written, not yet applied                                                                                    |
+| `stacks/oci`: existing VMs, network, quotas, budget                            | imported into the remote state from the laptop; plan shows no changes. Not yet planned through the pipeline |
+| k3s, CloudNativePG, authentik, Google sign-in (milestone 2)                    | planned                                                                                                     |
 
 ## Architecture
 
@@ -54,10 +55,8 @@ flowchart LR
 
 - **micro-1** runs the Digger backend (Docker Compose: `digger_backend`, PostgreSQL
   19, `cloudflared`; images pinned by digest). It only receives GitHub webhooks, keeps
-  locks and starts jobs. Its tunnel forwards only `/github/webhook` and the `/repos/`
-  and `/orgs/` API paths the Digger CLI calls; the GitHub App setup paths are routed
-  only while `enable_github_app_setup = true` (set it while creating and installing
-  the GitHub App, then back to `false`). Everything else answers 403 at Cloudflare (not 404: the Digger CLI treats a 404 on the policy path as "no policy" and allows the job).
+  locks and starts jobs. Its tunnel forwards only the paths Digger needs
+  ([docs/pipeline.md](docs/pipeline.md#micro-1-tunnel)).
 - **GitHub Actions** hosted runners run `tofu plan` and `tofu apply`. They never run
   inside the cluster, because OpenTofu is what builds the cluster.
 - **arm-1** will run k3s, CloudNativePG and authentik (milestone 2, planned).
@@ -68,38 +67,27 @@ flowchart LR
 
 ## Layout
 
-```
+```text
 .github/workflows/ci.yml              lint, validate, gitleaks; no secrets
 .github/workflows/digger_workflow.yml Digger jobs: guard, OCI login, plan/apply
 digger.yml                            Digger projects
+docs/                                 operator details, linked from AGENTS.md
 scripts/digger-guard.sh               owner-only, no forks, PR head only (+ offline self-test)
 scripts/digger-mask.sh                masks the Digger job token and backend hostname
 scripts/oci-oidc-login.sh             GitHub OIDC token -> OCI session token
-bootstrap/state/                      laptop only: state bucket, S3 key, OIDC trust
+bootstrap/state/                      laptop: state bucket, S3 key user, OIDC trust, Vault secret store
+bootstrap/state/github-env.sh         laptop: sets and rotates the production environment secrets
 bootstrap/micro-1/                    laptop + VM: tunnel, DNS, Digger backend
-stacks/oci/                           pipeline: VMs, network, quotas, budget
+stacks/oci/                           pipeline: VMs, network, quotas, budget (milestone 1)
+stacks/k3s/                           planned: k3s on arm-1
+stacks/platform/                      planned: cert-manager, CloudNativePG, Barman plugin, cloudflared
+stacks/authentik/                     planned: database, backups, authentik
+stacks/identity/                      planned: authentik sources, groups, apps, bindings
 ```
 
 `bootstrap/` is applied once from the owner's laptop and is never run by the
-pipeline: Digger cannot deploy the backend it runs on.
-
-## Importing `stacks/oci` from the laptop
-
-The existing resources are adopted once, from the owner's laptop, before the pipeline
-plans this stack. `stacks/oci/run.sh` wraps `tofu` like `bootstrap/state/run.sh`: it
-reads `bootstrap.vars`, the state passphrase and `stack-oci.vars` (availability
-domains, budget alert email) from `~/.config/infrastructure`, and takes the S3
-endpoint and key from the `bootstrap/state` outputs without printing them. The import
-script with the OCIDs lives outside the repository and skips addresses already in
-state, so a rerun is safe.
-
-```sh
-stacks/oci/run.sh init
-~/.config/infrastructure/import-stack-oci.sh
-stacks/oci/run.sh plan    # expected: "No changes"
-```
-
-Any "must be replaced" or "destroy" in that plan is a stop. Run on 2026-12-13: 10 imports, plan showed no changes.
+pipeline: Digger cannot deploy the backend it runs on. Steps, wrappers and the
+import of `stacks/oci`: [docs/bootstrap.md](docs/bootstrap.md).
 
 ## Why it costs nothing
 
@@ -120,38 +108,11 @@ As You Go, so the guards below keep usage inside that allowance:
 ## How the pipeline is guarded
 
 The repository is public, so anyone can open a pull request. Digger itself has no
-fork check and no commenter permission check; these guards are ours:
-
-1. **GitHub Environment `production`** holds every secret and requires the owner's
-   approval for each job. No repository-level secrets exist.
-2. **Guard job** (`scripts/digger-guard.sh`), checked out from the default branch,
-   in its own job with read-only permissions, no environment and no secret; the
-   Digger job needs it. It reads the Digger job spec from the event file and fails
-   unless the job was requested by the repository owner (`$GITHUB_REPOSITORY_OWNER`),
-   the pull request's head repository is this repository, and the spec's commit and
-   branch are the pull request's current head SHA and head branch. Missing fields or
-   API errors also fail. The workflow file itself is read from the pull request
-   branch; only accounts with write access can create or change branches here, and
-   merged branches are deleted automatically.
-3. **Spec masking** (`scripts/digger-mask.sh`): the spec carries the Digger job token
-   and backend hostname, and GitHub prints each step's `env:` in the public log. The
-   first step that reads the spec registers both as masks.
-4. **OPA access policy** on the Digger backend
-   (`bootstrap/micro-1/access-policy.rego`): only the owner's GitHub login may plan
-   or apply. Install it on micro-1 with `sudo ./install-policy.sh <organisation>`
-   after installing the GitHub App: the App installation creates a Digger
-   organisation named `dggr-def-<8 hex>`, and the CLI allows everything when that
-   organisation has no policy. The script header shows how to find the name.
-5. **OIDC trust** in OCI: the token exchange only accepts GitHub tokens whose
-   subject is `repo:<owner>/<repo>:environment:production` and whose audience is
-   `oci-token-exchange`, and the session token lasts one hour.
-6. **Digger settings**: pull request locks, apply only when the pull request is
-   mergeable and not diverged.
-7. **`ci.yml`** runs on `pull_request` without secrets, so fork pull requests get
-   lint and a secret scan only.
-
-The test of these guards with dummy secrets (a fork pull request and an outside
-commenter) has not been run yet; its result will be recorded here.
+fork check and no commenter permission check. Our guards, in order: a guard job from
+the default branch (owner only, no forks, pull request head only), the `production`
+environment with the owner's approval, masking of the Digger job spec, an OPA access
+policy on the Digger backend, and an OIDC trust in OCI bound to this repository and
+environment. Details and what is still untested: [docs/pipeline.md](docs/pipeline.md).
 
 ## Repository security
 
@@ -168,6 +129,8 @@ Built (in this repository, checked on every pull request):
   OpenTofu providers in every stack and bootstrap directory, and the Compose images,
   minor and patch grouped, with a 7-day cooldown.
 - **`CODEOWNERS`** and **`SECURITY.md`** (private vulnerability reporting).
+- **`docs/`**: Markdown lint (`markdownlint-cli2`) and a check that relative links
+  resolve.
 - **Plan output**: `tofu plan` runs with `-concise`, so the public job log has no
   "Refreshing state... [id=...]" line per resource. Exception: the plan comment shows
   the provider-computed `id` (an OCID) of each resource that the plan changes.
@@ -176,38 +139,28 @@ Built (in this repository, checked on every pull request):
   and approval click on the `production` environment.
 - **Least-privilege OCI access** (applied, not yet exercised): the CI service user can
   read and update the resources of `stacks/oci` and cannot create or delete them;
-  it can manage secrets only in the one vault, with its one key; it cannot hold API keys, auth tokens or passwords. The state key holder can only
+  it can manage secrets only in the one vault, with its one key; it cannot hold API
+  keys, auth tokens or passwords. The state key holder can only
   read and write objects in the state bucket and cannot delete old state versions.
 
-GitHub repository settings (branch protection, the `production` environment,
-private vulnerability reporting) are configured outside this repository.
+GitHub repository settings (ruleset, the `production` environment, security
+features) are configured outside this repository:
+[docs/repository-hardening.md](docs/repository-hardening.md).
 
 ## Secrets
 
 None are in this repository. Every OpenTofu variable or output that carries one is
 `sensitive`, because Digger posts plans as public comments.
 
-- **GitHub `production` environment**: only the three secrets needed before a job
-  can reach OCI: the OIDC client id and secret, the state bucket S3 key, and the
-  state encryption passphrase. They reach OpenTofu as `TF_VAR_*` and `AWS_*`
-  variables.
-- **Oracle Vault** (`bootstrap/state`, applied, empty): every other
-  secret. A shared vault (`DEFAULT` type) with a software-protected AES-256 master
-  key, both free; the plan fails if either is changed to a paid type. A quota
-  (`no-private-vault`) forbids paid Virtual Private Vaults. The CI service user may
-  read and manage secrets in this vault only, with this key only.
-- **Owner-entered secrets** (for example OAuth client secrets) are created in the OCI
-  Console and adopted with `tofu import` plus `lifecycle { ignore_changes =
-  [secret_content] }`, so OpenTofu never overwrites them. Secrets generated during a
-  run are written by OpenTofu.
+- **GitHub `production` environment**: the 13 values a Digger job needs before it
+  can reach OCI (three real secrets, the rest identifiers kept out of public logs),
+  set by `bootstrap/state/github-env.sh`.
+- **Oracle Vault** (`bootstrap/state`, applied, empty): every other secret, in a free
+  shared vault with a software-protected key.
 - `micro-1` keeps its own local `secrets.env`.
 
-Every generated secret (webhook secret, bearer token, database passwords, state
-passphrase) is at least 32 random bytes:
-
-```sh
-openssl rand -base64 32
-```
+Each entry, its source and how to rotate it:
+[docs/secrets-and-rotation.md](docs/secrets-and-rotation.md).
 
 ## License
 
