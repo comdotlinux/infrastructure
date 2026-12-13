@@ -69,10 +69,11 @@ fork check and no commenter permission check; these guards are ours:
    `scripts/approval-timeout.sh`): GitHub keeps a run waiting for approval for up to
    30 days, but the guard job checked the pull request head only when the run
    started. Every 15 minutes this workflow cancels Digger runs in status `waiting`
-   that started more than 60 minutes ago (`run_started_at`, so a re-run gets a
-   fresh hour). It re-reads each run just before the cancel and skips it unless it
-   is still `waiting`; a small window remains in which a run approved at that moment
-   is cancelled. It cancels; it cannot reject a review. Scheduled runs can start
+   that were created more than 60 minutes ago. A re-run of a Digger run older than
+   1 hour is cancelled at the next tick; comment `digger plan` or `digger apply`
+   again on the pull request to get a new run. It re-reads each run just before the
+   cancel and skips it unless it is still `waiting`; a small window remains in which
+   a run approved at that moment is cancelled. It cancels; it cannot reject a review. Scheduled runs can start
    late, so the effective limit is about 60 to 80 minutes. GitHub disables scheduled
    workflows in a public repository after 60 days without repository activity.
    After a cancel, comment `digger plan` or `digger apply` again. A cancelled run

@@ -47,11 +47,11 @@ check() { # expected-exit name runs-json expected-cancelled-ids
   fi
 }
 
-check 0 "60:00 kept, 60:01 and older cancelled, 30 min and re-run kept, both pages" "$runs" "2 4 "
+check 0 "60:00 kept, 60:01 and older cancelled, 30 min kept, re-run of old run cancelled, both pages" "$runs" "2 4 5 "
 check 0 "nothing waiting" '{"workflow_runs":[]}' ""
 check 1 "list call fails" "ERROR" ""
-FAKE_STARTED=2 check 0 "run approved between list and cancel is kept" "$runs" "4 "
-FAKE_CANCEL_FAIL=2 check 1 "failed cancel does not stop the next one" "$runs" "4 "
+FAKE_STARTED=2 check 0 "run approved between list and cancel is kept" "$runs" "4 5 "
+FAKE_CANCEL_FAIL=2 check 1 "failed cancel does not stop the next one" "$runs" "4 5 "
 grep -qxF "cancel 2 failed" "$tmp/out" || { echo "FAIL failed cancel message"; failures=$((failures + 1)); }
 grep -qxF "cancelled run 2, waiting 60 min" <(FAKE_RUNS=$runs CANCELLED=/dev/null "$here/approval-timeout.sh") ||
   { echo "FAIL output line"; failures=$((failures + 1)); }
