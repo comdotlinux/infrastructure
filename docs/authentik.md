@@ -408,11 +408,52 @@ Vault copy.
   `signals.py` returns before the check once `Setup` is set). If authentik moves to a
   Django whose PBKDF2 iteration default differs from the 1,000,000 of Django 5.2, a
   fresh install with the stored hash refuses to start (`ImproperlyConfigured`,
-  failing closed). Then regenerate the hash: change the iteration count in
-  `bootstrap/arm-1/vm-env.sh` to the new default, add a new Vault version of
-  `authentik-bootstrap-password-hash` made with it from the Vault's
-  `authentik-admin-password`, and recreate the Secret `authentik-bootstrap` with
-  `restore-secrets`.
+  failing closed). Then regenerate the hash, as the owner on the laptop:
+
+  1. Add a new Vault version of `authentik-bootstrap-password-hash`, made from the
+     Vault's `authentik-admin-password` with the new iteration count. The password
+     and the hash pass only through pipes, never an argument or a file:
+
+     ```sh
+     export OCI_CLI_PROFILE=DEFAULT OCI_CLI_AUTH=security_token
+     oci=~/.local/bin/oci
+     $oci session authenticate
+     vault=$(bootstrap/state/run.sh output -raw vault_id)
+     compartment=$(bootstrap/state/run.sh output -raw vault_compartment_id)
+     n=1200000 # the new Django PBKDF2 default; check the authentik release notes
+     id=$($oci vault secret list --compartment-id "$compartment" --vault-id "$vault" \
+       --name authentik-bootstrap-password-hash --lifecycle-state ACTIVE \
+       --query 'data[0].id' --raw-output)
+     $oci secrets secret-bundle get-secret-bundle-by-name --vault-id "$vault" \
+       --secret-name authentik-admin-password \
+       --query 'data."secret-bundle-content".content' --raw-output |
+       python3 -I -c 'import base64, hashlib, json, secrets, string, sys
+     n = int(sys.argv[1])
+     pw = base64.b64decode(sys.stdin.read())
+     salt = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(22))
+     digest = base64.b64encode(hashlib.pbkdf2_hmac("sha256", pw, salt.encode(), n)).decode()
+     h = "pbkdf2_sha256$%d$%s$%s" % (n, salt, digest)
+     print(json.dumps({"secretContentContent": base64.b64encode(h.encode()).decode()}))' "$n" |
+       $oci vault secret update-base64 --secret-id "$id" --force \
+         --wait-for-state ACTIVE --from-json file:///dev/stdin >/dev/null
+     ```
+
+  2. Unless arm-1 was rebuilt, delete the old Secret by hand first:
+     `authentik-bootstrap` is a "once" Secret, and `restore-secrets` refuses one that
+     differs from its Vault copy ("differs from the Vault copy; nothing written").
+
+     ```sh
+     ssh "$ARM1_SSH" sudo k3s kubectl -n authentik delete secret authentik-bootstrap
+     ```
+
+  3. `bootstrap/arm-1/vm-env.sh restore-secrets` writes it again from the Vault, then
+     `ssh "$ARM1_SSH" sudo k3s kubectl -n authentik rollout restart deployment
+     authentik-server authentik-worker`.
+  4. Change the iteration count in `bootstrap/arm-1/vm-env.sh` to the new default in
+     a pull request, for hashes made later. `vm-env.sh check` then compares the
+     password with the new hash.
+
+  Not yet tried.
 
 ## Not yet tested
 
