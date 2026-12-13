@@ -22,6 +22,8 @@ This repository is public. Read `README.md` first for the architecture and statu
   `auth.example.org`.
 - Every OpenTofu variable or output that carries an identifier or secret is
   `sensitive = true`: Digger posts plan output as public pull request comments.
+  Known exception: the provider-computed `id` (OCID) of each resource that a plan
+  changes appears in the plan comment. `-concise` keeps refresh lines out of the log.
 - Every generated secret is at least 32 random bytes (`openssl rand -base64 32`).
 - Never read secrets on the workstation: `~/.oci/config`, key files, `.env` files,
   kubeconfigs, tokens.
@@ -52,6 +54,7 @@ The project must never cost money.
 - Shell scripts: `#!/usr/bin/env bash`, must pass `shellcheck`.
 - OpenTofu: `tofu fmt -recursive`; `tofu validate` must pass in every stack.
 - Pin versions; pin third-party GitHub Actions to full commit SHAs.
+- PostgreSQL: use major version 19 wherever possible, otherwise the newest major below it.
 - Check current docs before writing code against a provider, chart or action.
 
 ## Documentation

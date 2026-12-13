@@ -13,7 +13,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | Part | Status |
 |---|---|
 | Repository, CI lint and secret scan (`ci.yml`) | built |
-| Digger workflow, fork guard, OPA access policy, OIDC login script | written, not yet run |
+| Digger workflow, guard job, spec masking, OPA access policy, OIDC login script | written, not yet run |
 | `bootstrap/state`: state bucket, S3 key user, OIDC trust | written, not yet applied |
 | `bootstrap/state`: Oracle Vault secret store, vault quota | written, planned against the tenancy, not yet applied |
 | `bootstrap/micro-1`: tunnel, DNS, Digger backend on Docker Compose | written, not yet applied |
@@ -34,7 +34,7 @@ flowchart LR
     subgraph arm[arm-1: A1.Flex, 4 OCPU, 24 GB]
       k3s[k3s] --> traefik[Traefik]
       traefik --> ak[authentik]
-      ak --> cnpg[(CloudNativePG<br/>PostgreSQL 18)]
+      ak --> cnpg[(CloudNativePG<br/>PostgreSQL 19)]
       traefik --> apps[apps behind<br/>authentik outpost]
       cfd2[cloudflared]
     end
@@ -52,8 +52,12 @@ flowchart LR
   user([Visitors]) --> cf2[Cloudflare tunnel] --> cfd2 --> traefik
 ```
 
-- **micro-1** runs the Digger backend (Docker Compose: `digger_backend`, PostgreSQL,
-  `cloudflared`). It only receives GitHub webhooks, keeps locks and starts jobs.
+- **micro-1** runs the Digger backend (Docker Compose: `digger_backend`, PostgreSQL
+  19, `cloudflared`; images pinned by digest). It only receives GitHub webhooks, keeps
+  locks and starts jobs. Its tunnel forwards only `/github/webhook` and the `/repos/`
+  and `/orgs/` API paths the Digger CLI calls; the GitHub App setup paths are routed
+  only while `enable_github_app_setup = true` (set it while creating and installing
+  the GitHub App, then back to `false`). Everything else answers 404 at Cloudflare.
 - **GitHub Actions** hosted runners run `tofu plan` and `tofu apply`. They never run
   inside the cluster, because OpenTofu is what builds the cluster.
 - **arm-1** will run k3s, CloudNativePG and authentik (milestone 2, planned).
@@ -68,7 +72,8 @@ flowchart LR
 .github/workflows/ci.yml              lint, validate, gitleaks; no secrets
 .github/workflows/digger_workflow.yml Digger jobs: guard, OCI login, plan/apply
 digger.yml                            Digger projects
-scripts/digger-guard.sh               refuses fork pull requests (+ offline self-test)
+scripts/digger-guard.sh               owner-only, no forks, PR head only (+ offline self-test)
+scripts/digger-mask.sh                masks the Digger job token and backend hostname
 scripts/oci-oidc-login.sh             GitHub OIDC token -> OCI session token
 bootstrap/state/                      laptop only: state bucket, S3 key, OIDC trust
 bootstrap/micro-1/                    laptop + VM: tunnel, DNS, Digger backend
@@ -101,20 +106,30 @@ fork check and no commenter permission check; these guards are ours:
 
 1. **GitHub Environment `production`** holds every secret and requires the owner's
    approval for each job. No repository-level secrets exist.
-2. **Guard step** (`scripts/digger-guard.sh`), checked out from the default branch
-   and run before any step that receives a secret, with no secret in its
-   environment: reads the pull request number from the Digger job spec, asks the
-   GitHub API for the pull request and fails unless its head repository is this
-   repository. Missing fields or API errors also fail.
-3. **OPA access policy** on the Digger backend
+2. **Guard job** (`scripts/digger-guard.sh`), checked out from the default branch,
+   in its own job with read-only permissions, no environment and no secret; the
+   Digger job needs it. It reads the Digger job spec from the event file and fails
+   unless the job was requested by the repository owner (`$GITHUB_REPOSITORY_OWNER`),
+   the pull request's head repository is this repository, and the spec's commit and
+   branch are the pull request's current head SHA and head branch. Missing fields or
+   API errors also fail. The workflow file itself is read from the pull request
+   branch; only accounts with write access can create or change branches here, and
+   merged branches are deleted automatically.
+3. **Spec masking** (`scripts/digger-mask.sh`): the spec carries the Digger job token
+   and backend hostname, and GitHub prints each step's `env:` in the public log. The
+   first step that reads the spec registers both as masks.
+4. **OPA access policy** on the Digger backend
    (`bootstrap/micro-1/access-policy.rego`): only the owner's GitHub login may plan
-   or apply.
-4. **OIDC trust** in OCI: the token exchange only accepts GitHub tokens whose
-   subject is `repo:<owner>/<repo>:environment:production`, and the session token
-   lasts one hour.
-5. **Digger settings**: pull request locks, apply only when the pull request is
+   or apply. Install it on micro-1 with `sudo ./install-policy.sh <organisation>`
+   after installing the GitHub App: the App installation creates a Digger
+   organisation named `dggr-def-<8 hex>`, and the CLI allows everything when that
+   organisation has no policy. The script header shows how to find the name.
+5. **OIDC trust** in OCI: the token exchange only accepts GitHub tokens whose
+   subject is `repo:<owner>/<repo>:environment:production` and whose audience is
+   `oci-token-exchange`, and the session token lasts one hour.
+6. **Digger settings**: pull request locks, apply only when the pull request is
    mergeable and not diverged.
-6. **`ci.yml`** runs on `pull_request` without secrets, so fork pull requests get
+7. **`ci.yml`** runs on `pull_request` without secrets, so fork pull requests get
    lint and a secret scan only.
 
 The test of these guards with dummy secrets (a fork pull request and an outside
@@ -135,6 +150,12 @@ Built (in this repository, checked on every pull request):
   OpenTofu providers in every stack and bootstrap directory, and the Compose images,
   minor and patch grouped, with a 7-day cooldown.
 - **`CODEOWNERS`** and **`SECURITY.md`** (private vulnerability reporting).
+- **Plan output**: `tofu plan` runs with `-concise`, so the public job log has no
+  "Refreshing state... [id=...]" line per resource. Exception: the plan comment shows
+  the provider-computed `id` (an OCID) of each resource that the plan changes.
+- **Accepted risk, cost guards**: the pipeline's credentials can update the quota
+  policies and the budget (not delete them). The barrier is the owner's plan review
+  and approval click on the `production` environment.
 - **Least-privilege OCI access** (written, not yet applied): the CI service user can
   read and update the resources of `stacks/oci` and cannot create or delete them;
   it can manage secrets only in the one vault, with its one key; it cannot hold API keys, auth tokens or passwords. The state key holder can only
