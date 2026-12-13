@@ -38,7 +38,7 @@ same state and plan encryption:
   ([k3s.md](k3s.md)). Planned and applied through Digger on a pull request.
 - `platform` (`stacks/platform`): cert-manager, the CloudNativePG operator and the
   Barman Cloud Plugin, with Helm over the k3s API ([platform.md](platform.md)).
-  `depends_on: [k3s]`. Not yet applied.
+  `depends_on: [k3s]`. Planned and applied through Digger on a pull request.
 
 Before the Digger step, the job installs `cloudflared` (release binary pinned by
 version and SHA-256, the same version as on arm-1) into `$RUNNER_TEMP/bin`, copies
@@ -47,7 +47,7 @@ puts that directory on `PATH`. The Digger step gets `TF_VAR_kube_hostname` and t
 values `arm1-ssh.sh` reads, from the `ARM1_*` secrets; the service token under
 cloudflared's names `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`. The
 `ARM1_*` secrets are available to every Digger job, including the `oci` project's.
-For the `platform` project only (not yet run), a
+For the `platform` project only, a
 step before Digger runs `scripts/arm1-kube.sh` from `.trusted`: the k3s API on
 `127.0.0.1:6443` through the tunnel and `KUBE_CONFIG_PATH` for the helm provider
 ([k3s.md](k3s.md#kubeconfig-for-later-stacks)).
@@ -145,8 +145,9 @@ fork check and no commenter permission check; these guards are ours:
      cancel, comment `digger plan` or `digger apply` again. A cancelled run may
      leave the pull request's Digger lock held (not observed yet); to release it,
      comment `digger unlock` on that pull request or close it.
-   - Watcher: written, tested with stubs (`scripts/approval-watcher.test.sh`); not
-     yet run.
+   - Watcher: run on 2026-12-13. A run left without approval was cancelled after
+     60 minutes; in approved runs the watcher job ended with success. Also tested
+     with stubs (`scripts/approval-watcher.test.sh`).
 
 The backend hostname must be in a Cloudflare zone with **Bot Fight Mode off**. With
 it on, Cloudflare answers the Digger CLI on the GitHub runner with 403 before the
@@ -268,6 +269,12 @@ Run on 2026-12-13:
   workflow file comes from the pull request head. Scripts that run with secrets come
   from the trusted checkout of the default branch; stack files come from the pull
   request head.
+- The approval watcher: a run left without approval was cancelled after 60 minutes;
+  in approved runs the watcher job ended with success.
+- `stacks/platform` planned and applied through Digger, with `scripts/arm1-kube.sh`
+  opening the k3s API; its first plan failed closed on the kubeconfig layout check
+  until the layout was corrected ([platform.md](platform.md#tested)). The logs held
+  no OCID, hostname, key material or kubeconfig field.
 
 Not yet tested live:
 
@@ -277,7 +284,8 @@ Not yet tested live:
 - `github-env.sh rotate-*`.
 - `stacks/k3s`: an upgrade by version bump and workloads in the cluster
   ([k3s.md](k3s.md#not-yet-tested)).
-- `stacks/platform` and `scripts/arm1-kube.sh` ([platform.md](platform.md#not-yet-tested)).
+- `stacks/platform`: a chart upgrade, a database cluster, backups
+  ([platform.md](platform.md#not-yet-tested)).
 - The least-privilege OCI access of the CI service user beyond plan and apply: that
   it cannot create or delete the resources of `stacks/oci`, manage secrets outside
   the one vault, or hold API keys, auth tokens or passwords.

@@ -15,7 +15,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Repository, CI lint and secret scan (`ci.yml`)                                 | built                                                                                                                                            |
 | Digger workflow, guard job, spec masking, OPA access policy, OIDC login script | run: plan and apply on a pull request; guard refused outsiders and forks. Not yet seen: OPA policy refusing a non-owner                          |
-| Approval timeout: watcher job cancels a run whose approval waits 60 minutes    | watcher written, tested with stubs; not yet run. Scheduled net: works when started by hand; its schedule has not fired                           |
+| Approval timeout: watcher job cancels a run whose approval waits 60 minutes    | run: a run left unapproved was cancelled after 60 minutes; approved runs ended it with success. Scheduled net: its schedule has not fired        |
 | `bootstrap/state`: state bucket, S3 key user, OIDC trust                       | applied; OIDC login and state access used by pipeline plan and apply                                                                             |
 | `bootstrap/state`: Oracle Vault secret store, vault quota                      | applied; holds no secrets yet                                                                                                                    |
 | `bootstrap/state/github-env.sh`: sets and rotates the pipeline secrets         | `push` run: `production` holds 13 secrets. `rotate-*` not yet run                                                                                |
@@ -23,7 +23,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | `bootstrap/arm-1`: CI tunnel to arm-1 (SSH, k3s API), Access service token     | applied from the laptop; SSH through the tunnel used from the laptop and a GitHub runner                                                         |
 | `stacks/oci`: existing VMs, network, quotas, budget                            | imported from the laptop; planned and applied through the pipeline, no changes                                                                   |
 | `stacks/k3s`: k3s on arm-1 over the CI tunnel, firewall rules for pods         | planned and applied through the pipeline: k3s v1.37.3+k3s1, node Ready; upgrade not yet run                                                      |
-| `stacks/platform`: cert-manager, CloudNativePG operator, Barman Cloud Plugin   | written, tested offline; not yet applied                                                                                                         |
+| `stacks/platform`: cert-manager, CloudNativePG operator, Barman Cloud Plugin   | planned and applied through the pipeline (3 releases); all pods Running, plugin certificates Ready; upgrade not yet run                          |
 | CloudNativePG database, authentik, Google sign-in (milestone 2)                | planned                                                                                                                                          |
 
 ## Architecture
@@ -44,8 +44,8 @@ flowchart LR
       traefik --> apps[apps behind<br/>authentik outpost]
       cfd2[cloudflared]
       cfd3[cloudflared arm-1-ci<br/>applied] --> sshd[sshd :22<br/>CI key, loopback only]
-      cfd3 -.->|k3s API: helm, not yet applied| k3s
-      k3s --> plat[cert-manager, CNPG operator,<br/>Barman plugin<br/>stacks/platform: not yet applied]
+      cfd3 -.->|k3s API: helm, applied| k3s
+      k3s --> plat[cert-manager, CNPG operator,<br/>Barman plugin<br/>stacks/platform: applied]
       sshd -.->|install-k3s.sh| k3s
     end
     os[(Object Storage<br/>state + backups)]
@@ -80,7 +80,7 @@ flowchart LR
   the pipeline).
   `stacks/platform` installs cert-manager, the CloudNativePG operator and its Barman
   Cloud Plugin with Helm, over the k3s API through the same tunnel
-  ([docs/platform.md](docs/platform.md); not yet applied).
+  ([docs/platform.md](docs/platform.md); applied through the pipeline).
 - **Ingress** uses Cloudflare tunnels: `cloudflared` connects outbound, so no inbound
   port other than SSH is open on either VM. Every tunnel runs with `--post-quantum`.
 - **State** lives in an Object Storage bucket through its S3-compatible API,
@@ -100,14 +100,14 @@ scripts/digger-guard.sh               App bot or owner run, owner-only, no forks
 scripts/digger-mask.sh                masks the Digger job token and backend hostname
 scripts/oci-oidc-login.sh             GitHub OIDC token -> OCI session token
 scripts/arm1-ssh.sh                   SSH to arm-1 through tunnel and Access (+ self-test); used by stacks/k3s
-scripts/arm1-kube.sh                  k3s API through tunnel and Access for a Digger job (+ self-test); not yet run
+scripts/arm1-kube.sh                  k3s API through tunnel and Access for a Digger job (+ self-test); used by stacks/platform
 bootstrap/state/                      laptop: state bucket, S3 key user, OIDC trust, Vault secret store
 bootstrap/state/github-env.sh         laptop: sets and rotates the production environment secrets
 bootstrap/micro-1/                    laptop + VM: tunnel, DNS, Digger backend
 bootstrap/arm-1/                      laptop + VM: CI tunnel, Access service token, CI key on arm-1
 stacks/oci/                           pipeline: VMs, network, quotas, budget (milestone 1)
 stacks/k3s/                           pipeline: k3s on arm-1 over SSH (+ install script self-test)
-stacks/platform/                      pipeline: cert-manager, CloudNativePG operator, Barman plugin (not yet applied)
+stacks/platform/                      pipeline: cert-manager, CloudNativePG operator, Barman plugin (applied)
 stacks/authentik/                     planned: database, backups, authentik
 stacks/identity/                      planned: authentik sources, groups, apps, bindings
 ```
