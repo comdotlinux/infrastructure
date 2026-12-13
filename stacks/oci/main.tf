@@ -1,6 +1,7 @@
 # Existing resources, adopted with `tofu import` from the owner's laptop.
 # Bodies mirror the live settings read on 2026-12-13; the target after import is a
 # plan with "No changes".
+# Changes from here on go through pull requests: Digger plans, the owner approves.
 
 # --- Network -----------------------------------------------------------------
 
