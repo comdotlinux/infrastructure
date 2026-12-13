@@ -56,8 +56,13 @@ makes no Secret of its own (`authentik.enabled: false`):
 - `AUTHENTIK_SECRET_KEY` from `authentik-secret-key`, `AUTHENTIK_WEB__BASE_URL` from
   `authentik-env`, both made by `vm-env.sh`. The base URL is required for an
   automated install (authentik docs, "Automated install").
-- `AUTHENTIK_BOOTSTRAP_PASSWORD_HASH` from `authentik-bootstrap`, `optional: true`:
-  read on the first start only, so the owner may delete that Secret afterwards.
+- `AUTHENTIK_BOOTSTRAP_PASSWORD_HASH` from `authentik-bootstrap`, required: if the
+  Secret or key is missing, the pods do not start (`CreateContainerConfigError`).
+  Without it authentik would start with no akadmin password and an open initial-setup
+  flow on the public hostname. The Secret stays for good: it holds only a hash, and
+  authentik applies it only while the instance is not set up ("Only read on the
+  first startup", authentik docs "Automated install";
+  `authentik/core/setup/signals.py` returns early once `Setup` is set, 2026.11).
 - `AUTHENTIK_POSTGRESQL__USER` and `__PASSWORD` from `authentik-db-owner`, a
   `kubernetes.io/basic-auth` Secret made by `vm-env.sh`; the `Cluster` names it in
   `bootstrap.initdb.secret`, so CloudNativePG sets the owner's password from it and
@@ -94,13 +99,20 @@ whose lifecycle rule deletes everything after 14 days.
 
 ### Retention and the lifecycle rule
 
-The bucket's lifecycle rule deletes every object older than 14 days. It is a backstop
+The bucket's first lifecycle rule deletes every object older than 14 days. It is a backstop
 for a broken retention, not the retention: it must stay longer than the retention
 plus the interval between base backups (7 + 1 days), or it could delete WAL that the
 oldest kept base backup needs. A lifecycle rule cannot tell whether a newer backup
 exists. If archiving stops, nothing new arrives, and after 14 days the rule deletes the
 last good backup. Alarm 1 ("no writes for 1 hour", by email) is what protects it: act
 on it within days.
+
+Versioning is on in the bucket. Every delete, by CloudNativePG's retention, by the
+first rule or by anyone holding the backup key, keeps the object as a previous
+version, and the second rule deletes previous versions 7 days later. A backup
+deleted by mistake or by an attacker on arm-1 can be recovered within those 7 days
+([bootstrap.md](bootstrap.md#recovering-deleted-backup-objects)). Nothing raises an
+alarm on deletes: the owner notices from the `Backup` objects or the bucket.
 
 ### WAL volume
 
@@ -111,6 +123,13 @@ and cache live in PostgreSQL since 2025.10); a forced switch leaves most of a se
 empty, and gzip shrinks it to a small fraction. Not measured: check the bucket size
 (StoredBytes in the OCI Console) one day after the first backup. Alarm 2 fires above
 8 GiB; the quota is 10 GiB.
+
+With versioning, what the retention deletes stays 7 more days, so the bucket holds
+about 15 days of WAL and base backups instead of 8: roughly twice the size measured
+one day after the first backup, times 8. If that estimate passes 8 GiB, shorten
+`retentionPolicy` or the previous-version rule. Each WAL segment is at least one
+upload; 288 a day is about 8,600 of the 50,000 Object Storage requests a month in
+Always Free.
 
 ### When archiving fails
 
@@ -178,9 +197,15 @@ provider configuration before approving, as for `stacks/platform`.
 3. Check: the `Cluster` is healthy, `ContinuousArchiving` is true, the first `Backup`
    completed, objects are in the bucket, pods run, no Service other than `ClusterIP`.
 4. Only then: the owner opens the login page and signs in as `akadmin` with the
-   password typed into `vm-env.sh`, then follows [After the first login](#authentik-login-and-recovery). Once akadmin has a usable password, the
-   initial-setup flow refuses everyone (policy `default-oobe-password-usable`,
-   `blueprints/default/flow-oobe.yaml`, authentik 2026.11.0).
+   password typed into `vm-env.sh`, then follows
+   [After the first login](#authentik-login-and-recovery).
+
+The initial-setup flow is closed twice over in authentik 2026.11.0 source (its docs
+do not say): the setup view redirects away once `Setup` is set, which the bootstrap
+does at the first start (`authentik/core/setup/views.py`, `signals.py`), and the
+flow's policy `default-oobe-password-usable` refuses unless the flow was started by
+that view and akadmin has no usable password
+(`blueprints/default/flow-oobe.yaml`).
 
 ## Access
 
@@ -204,15 +229,11 @@ Every command that runs on arm-1 goes over the owner's SSH session with
 - After the first login:
   1. Enrol a second factor for akadmin: user interface (`/if/user/`), Settings, MFA
      Devices; a WebAuthn key or TOTP.
-  2. Remove the bootstrap hash from the cluster (owner's decision; authentik reads it
-     on the first start only, and the Helm values reference it as optional):
-
-     ```sh
-     ssh "$ARM1_SSH" sudo k3s kubectl -n authentik delete secret authentik-bootstrap
-     ```
-
-     `vm-env.sh authentik-secrets` and `restore-secrets` create it again from its
-     Vault copy, which is harmless after the first start.
+  2. From outside, open `https://auth.example.org/if/flow/initial-setup/`: it must
+     refuse (a message pointing to the root URL, no password form). Then open
+     `https://auth.example.org/`: it must show the login page, not the setup.
+  3. Keep `authentik-bootstrap`: the pods need it to start, and it is not used once
+     setup is done (see [Configuration](#configuration)).
 - Locked out: authentik's recovery key, a one-time login link for a user
   ([I can't log in to authentik](https://docs.goauthentik.io/troubleshooting/login/),
   `website/docs/troubleshooting/login.mdx` on branch `version-2026.11`):
@@ -343,5 +364,10 @@ Vault copy.
 - Upgrades of the chart and of PostgreSQL minor versions.
 - The access commands above: psql through `kubectl exec`, the port-forward through
   SSH, `create_recovery_key` in the worker, the MFA menu path.
+- That the initial-setup flow refuses from outside after the first start (step 2 of
+  the first login checks it).
+- Versioning with Barman Cloud through Oracle's S3 API: deletes leave delete markers,
+  listings hide them; the undelete commands in
+  [bootstrap.md](bootstrap.md#recovering-deleted-backup-objects).
 - CloudNativePG taking the owner's password from `authentik-db-owner`, and applying a
   changed one.

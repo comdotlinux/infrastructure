@@ -45,7 +45,8 @@ resource "kubernetes_manifest" "object_store" {
     kind       = "ObjectStore"
     metadata   = { name = local.backup_bucket, namespace = local.namespace }
     spec = {
-      # CloudNativePG keeps 7 days; the bucket's 14-day lifecycle rule is a backstop.
+      # CloudNativePG keeps 7 days; the bucket's 14-day lifecycle rule is a backstop, and
+      # deleted objects stay 7 more days as previous versions (bootstrap/state).
       retentionPolicy = "7d"
       configuration = {
         destinationPath = "s3://${local.backup_bucket}/"
@@ -140,10 +141,11 @@ resource "helm_release" "authentik" {
       env = concat(
         [for e in local.secret_env : { name = e[0], valueFrom = { secretKeyRef = { name = e[1], key = e[2] } } }],
         [
-          # Read on the first start only; optional, so the owner may delete the Secret.
+          # Required: without it the pods do not start, so authentik never runs with an
+          # open initial setup. authentik applies it only before setup is done.
           {
             name      = "AUTHENTIK_BOOTSTRAP_PASSWORD_HASH"
-            valueFrom = { secretKeyRef = { name = "authentik-bootstrap", key = "AUTHENTIK_BOOTSTRAP_PASSWORD_HASH", optional = true } }
+            valueFrom = { secretKeyRef = { name = "authentik-bootstrap", key = "AUTHENTIK_BOOTSTRAP_PASSWORD_HASH" } }
           },
           { name = "AUTHENTIK_POSTGRESQL__NAME", value = "authentik" },
           { name = "AUTHENTIK_POSTGRESQL__HOST", value = "${local.db}-rw.${local.namespace}.svc" },
