@@ -129,45 +129,58 @@ writes with the new method.
 
 ## arm-1 CI access
 
-Written, tested with stubs; not yet applied. Six more entries in the `production`
+Written, tested with stubs; not yet applied. Seven more entries in the `production`
 environment, for the path from a CI job to arm-1 through the `arm-1-ci` tunnel
 ([bootstrap.md](bootstrap.md#bootstraparm-1)). No workflow reads them yet;
 `scripts/arm1-ssh.sh` shows how a step will use them.
 
-| Name                        | Kind       | Source                                                |
-| --------------------------- | ---------- | ----------------------------------------------------- |
-| `ARM1_SSH_PRIVATE_KEY`      | secret     | `~/.config/infrastructure/arm-1-ci-ed25519`           |
-| `ARM1_ACCESS_CLIENT_SECRET` | secret     | `bootstrap/arm-1` output `ci_client_secret`           |
-| `ARM1_ACCESS_CLIENT_ID`     | identifier | `bootstrap/arm-1` output `ci_client_id`               |
-| `ARM1_SSH_HOSTNAME`         | identifier | `arm-1.vars`: `TF_VAR_ssh_hostname`                   |
-| `ARM1_KUBE_HOSTNAME`        | identifier | `arm-1.vars`: `TF_VAR_kube_hostname`                  |
-| `ARM1_SSH_HOST_KEY`         | identifier | arm-1's `/etc/ssh/ssh_host_ed25519_key.pub`, pinned   |
+| Name                        | Kind       | Source                                                   |
+| --------------------------- | ---------- | -------------------------------------------------------- |
+| `ARM1_SSH_PRIVATE_KEY`      | secret     | `github-env.sh rotate-key`; not kept anywhere else       |
+| `ARM1_ACCESS_CLIENT_SECRET` | secret     | `bootstrap/arm-1` output `ci_client_secret`              |
+| `ARM1_ACCESS_CLIENT_ID`     | identifier | `bootstrap/arm-1` output `ci_client_id`                  |
+| `ARM1_SSH_HOSTNAME`         | identifier | `arm-1.vars`: `TF_VAR_ssh_hostname`                      |
+| `ARM1_KUBE_HOSTNAME`        | identifier | `arm-1.vars`: `TF_VAR_kube_hostname`                     |
+| `ARM1_SSH_USER`             | identifier | `arm-1.vars`: `ARM1_CI_USER`, default `ubuntu`           |
+| `ARM1_SSH_HOST_KEY`         | identifier | arm-1's `/etc/ssh/ssh_host_ed25519_key.pub`, pinned      |
 
 The host key is read over the owner's own SSH session on port 22, not through the
-tunnel, and stored without its comment. A step passes the service token to
-cloudflared as `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`.
+tunnel, and stored without its comment. `push` shows its fingerprint and sets nothing
+until the owner confirms that it matches the VM console. A step passes the service
+token to cloudflared as `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`;
+`scripts/arm1-ssh.sh` exports it to `ssh` (and so to cloudflared) only, and takes the
+private key out of the environment before it starts any other program.
+
+The CI private key exists only in the `production` environment. `rotate-key` creates
+the pair in a new directory under `$XDG_RUNTIME_DIR` (tmpfs, mode 700; it refuses any
+other file system), sends the private key to GitHub and runs the tunnel check with it,
+then removes it with `shred -u`. Only the public key stays, in
+`~/.config/infrastructure/arm-1-ci-ed25519.pub`. GitHub does not show a secret again:
+**a lost private key means `rotate-key`**.
 
 `bootstrap/arm-1/github-env.sh` follows the rules of `bootstrap/state/github-env.sh`
 (stdin only, owner check). It is a separate script because the `bootstrap/state`
 self-test requires that `push` sets exactly the secrets `digger_workflow.yml` reads.
 
 ```sh
-bootstrap/arm-1/github-env.sh push                          # set the 6 entries
-bootstrap/arm-1/github-env.sh rotate-key                    # new key pair, VM, push
-bootstrap/arm-1/github-env.sh rotate-token [-auto-approve]  # new service token, push
-bootstrap/arm-1/github-env.sh check                         # SSH through the tunnel
+bootstrap/arm-1/github-env.sh push          # 6 entries, after the host key check
+bootstrap/arm-1/github-env.sh rotate-key    # first key or a new one: VM, GitHub, check
+bootstrap/arm-1/github-env.sh rotate-token  # new service token, then push
 ```
 
 ### Rotation
 
-- **CI key pair**: `rotate-key` renames the old pair to `arm-1-ci-ed25519.old-<time>`,
-  runs `vm-env.sh ci-user`, which creates a new pair and replaces the key on arm-1 (the
-  old key stops working at once), then `push`.
+- **CI key pair**: `rotate-key` renames the old public key to
+  `arm-1-ci-ed25519.pub.old-<time>`, runs `vm-env.sh ci-user`, which replaces the
+  marked key line on arm-1 (the old key stops working at once), sets
+  `ARM1_SSH_PRIVATE_KEY`, and checks SSH through the tunnel when `cloudflared` is on
+  the laptop's PATH.
 - **Service token**: valid for one year from its creation (`duration = "8760h"`);
-  rotate before it expires. `rotate-token` runs
-  `run.sh apply -replace=cloudflare_zero_trust_access_service_token.ci`, then `push`.
-  The new token is created before the old one is deleted, but the old one stops
-  working before `push` ends.
+  rotate before it expires. `rotate-token` plans only the token and the policy that
+  names it (`-replace` of the token, `-target` of the policy) into a plan file on
+  tmpfs, asks before it applies exactly that file, then runs `push`. The new token is
+  created before the old one is deleted, but the old one stops working before `push`
+  ends.
 
 No CI job that uses arm-1 may be in flight during either rotation.
 
@@ -176,12 +189,14 @@ No CI job that uses arm-1 may be in flight during either rotation.
 Either one cuts CI off from arm-1; open sessions run until they end.
 
 1. **Revoke the service token** `arm-1-ci` in the Zero Trust dashboard. Access then
-   refuses every connection to both hostnames. To restore it:
+   refuses every connection to both hostnames, and cloudflared on arm-1 refuses any
+   request without a valid Access token. To restore it:
    `bootstrap/arm-1/run.sh apply` (the plan should show a new token), then
    `github-env.sh push`. Not yet tried.
-2. **Remove the CI key**: `bootstrap/arm-1/vm-env.sh remove-ci-key` renames
-   `authorized_keys` of `ci-deploy` to `authorized_keys.revoked-<time>`. To restore
-   it: `vm-env.sh ci-user` (same key) or `rotate-key` (new key).
+2. **Remove the CI key**: `bootstrap/arm-1/vm-env.sh remove-ci-key` removes the line
+   marked `arm-1-ci-tunnel-key` from the CI user's `authorized_keys`, after a copy
+   (`authorized_keys.bak-<time>`); every other line stays. To restore it:
+   `vm-env.sh ci-user` (same public key) or `rotate-key` (new key).
 
 ## Oracle Vault
 

@@ -41,7 +41,7 @@ flowchart LR
       ak --> cnpg[(CloudNativePG<br/>PostgreSQL 19)]
       traefik --> apps[apps behind<br/>authentik outpost]
       cfd2[cloudflared]
-      cfd3[cloudflared arm-1-ci<br/>written, not yet applied] --> sshd[sshd :22<br/>ci-deploy]
+      cfd3[cloudflared arm-1-ci<br/>written, not yet applied] --> sshd[sshd :22<br/>CI key, loopback only]
       cfd3 -.->|later| k3s
     end
     os[(Object Storage<br/>state + backups)]
@@ -90,7 +90,7 @@ scripts/arm1-ssh.sh                   SSH to arm-1 through tunnel and Access (+ 
 bootstrap/state/                      laptop: state bucket, S3 key user, OIDC trust, Vault secret store
 bootstrap/state/github-env.sh         laptop: sets and rotates the production environment secrets
 bootstrap/micro-1/                    laptop + VM: tunnel, DNS, Digger backend
-bootstrap/arm-1/                      laptop + VM: CI tunnel, Access service token, ci-deploy user
+bootstrap/arm-1/                      laptop + VM: CI tunnel, Access service token, CI key on arm-1
 stacks/oci/                           pipeline: VMs, network, quotas, budget (milestone 1)
 stacks/k3s/                           planned: k3s on arm-1
 stacks/platform/                      planned: cert-manager, CloudNativePG, Barman plugin, cloudflared
@@ -171,7 +171,7 @@ None are in this repository. Every OpenTofu variable or output that carries one 
 
 - **GitHub `production` environment**: the 13 values a Digger job needs before it
   can reach OCI (three real secrets, the rest identifiers kept out of public logs),
-  set by `bootstrap/state/github-env.sh`. Six more for CI access to arm-1 are planned
+  set by `bootstrap/state/github-env.sh`. Seven more for CI access to arm-1 are planned
   (`bootstrap/arm-1/github-env.sh`, not yet run).
 - **Oracle Vault** (`bootstrap/state`, applied, empty): every other secret, in a free
   shared vault with a software-protected key.

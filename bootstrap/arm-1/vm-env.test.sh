@@ -24,6 +24,8 @@ EOF
 cat >"$tmp/bin/sudo" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$LOG/sudo.args"
+[[ $1 == -n ]] || { echo "sudo without -n" >&2; exit 1; }
+shift
 exec "$@"
 EOF
 cat >"$tmp/run.sh" <<'EOF'
@@ -77,6 +79,14 @@ for t in usermod chown pgrep; do
 done
 chmod +x "$tmp/bin/"* "$tmp/run.sh"
 printf 'export ARM1_SSH=user@vm.example.org\n' >"$tmp/conf/arm-1.vars"
+# The CI public key, as github-env.sh rotate-key leaves it in the config directory.
+ssh-keygen -q -t ed25519 -N '' -C arm-1-ci -f "$tmp/key"
+cp "$tmp/key.pub" "$tmp/conf/arm-1-ci-ed25519.pub"
+pub=$(cut -d' ' -f1,2 "$tmp/key.pub")
+ci_line="from=\"127.0.0.1,::1\",restrict $pub arm-1-ci-tunnel-key"
+# The owner's keys on the existing user: they must survive add and remove, in order.
+owner_keys=$'ssh-ed25519 AAAAowner1 owner@laptop\n# comment line\nsk-ssh-ed25519@openssh.com AAAAowner2 owner@card'
+
 
 export PATH="$tmp/bin:$PATH" INFRA_CONFIG_DIR="$tmp/conf" LOG="$log" ARM1_RUN_SH="$tmp/run.sh"
 export PINNED="$pinned" FAKE_TOKEN="$token" FAKE_DOWNLOAD=fake-cloudflared-binary FAKE_SSHD_T=''
@@ -112,14 +122,19 @@ reset
 check 0 "cloudflared" cloudflared
 bin="$root/opt/cloudflared/$version/cloudflared"
 [[ -x $bin && $(<"$bin") == fake-cloudflared-binary ]] || fail "binary not installed at /opt/cloudflared/$version"
-[[ $(<"$root/etc/cloudflared/arm-1.env") == "TUNNEL_TOKEN=$token" ]] || fail "env file does not hold the token"
-[[ $(stat -c %a "$root/etc/cloudflared/arm-1.env") == 600 ]] || fail "env file is not mode 600"
-[[ $(stat -c %a "$root/etc/cloudflared") == 700 ]] || fail "/etc/cloudflared is not mode 700"
+[[ $(<"$root/etc/cloudflared-arm-1/token") == "$token" ]] || fail "token file does not hold the token"
+[[ $(stat -c %a "$root/etc/cloudflared-arm-1/token") == 600 ]] || fail "token file is not mode 600"
+[[ $(stat -c %a "$root/etc/cloudflared-arm-1") == 700 ]] || fail "/etc/cloudflared-arm-1 is not mode 700"
+[[ ! -e $root/etc/cloudflared ]] || fail "/etc/cloudflared touched"
 unit="$root/etc/systemd/system/cloudflared-arm-1.service"
-grep -qx "ExecStart=/opt/cloudflared/$version/cloudflared tunnel --no-autoupdate run --post-quantum" "$unit" ||
-  fail "unit does not start the pinned binary with --post-quantum"
-grep -qx 'EnvironmentFile=/etc/cloudflared/arm-1.env' "$unit" || fail "unit does not read the env file"
-grep -qx 'DynamicUser=yes' "$unit" || fail "unit runs as root"
+grep -qx "ExecStart=/opt/cloudflared/$version/cloudflared tunnel --no-autoupdate run --post-quantum --token-file %d/token" "$unit" ||
+  fail "unit does not start the pinned binary with --post-quantum and the token credential"
+for l in 'LoadCredential=token:/etc/cloudflared-arm-1/token' DynamicUser=yes NoNewPrivileges=yes \
+  CapabilityBoundingSet= ProtectKernelTunables=yes ProtectKernelModules=yes ProtectKernelLogs=yes \
+  'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK' SystemCallFilter=@system-service; do
+  grep -qxF "$l" "$unit" || fail "unit lacks $l"
+done
+grep -q 'Environment' "$unit" && fail "unit passes something through the environment"
 grep -qF "$token" "$unit" && fail "token in the unit file"
 for c in daemon-reload 'enable cloudflared-arm-1.service' 'restart cloudflared-arm-1.service'; do
   grep -qx "$c" "$log/systemctl.args" || fail "systemctl $c not run"
@@ -136,42 +151,64 @@ FAKE_DOWNLOAD=tampered check 1 "cloudflared, checksum mismatch" cloudflared
 
 reset
 FAKE_TOKEN='' check 1 "cloudflared, no token" cloudflared
-[[ ! -e "$root/etc/cloudflared/arm-1.env" ]] || fail "env file written without a token"
+[[ ! -e "$root/etc/cloudflared-arm-1/token" ]] || fail "token file written without a token"
+
+# Default CI user ubuntu: an existing user with the owner's keys; nothing is created.
+reset
+echo "ubuntu:x:1000:1000::/home/ubuntu:/bin/bash" >"$root/passwd"
+mkdir -p "$root/home/ubuntu/.ssh"
+printf '%s\n' "$owner_keys" >"$root/home/ubuntu/.ssh/authorized_keys"
+chmod 600 "$root/home/ubuntu/.ssh/authorized_keys"
+ak="$root/home/ubuntu/.ssh/authorized_keys"
+FAKE_SSHD_T=$'allowusers ubuntu\n' check 0 "ci-user, ubuntu" ci-user
+[[ $(<"$ak") == "$owner_keys"$'\n'"$ci_line" ]] || fail "ubuntu authorized_keys: $(cat "$ak")"
+[[ $(stat -c %a "$ak") == 600 ]] || fail "authorized_keys mode changed"
+[[ ! -e $log/useradd.args && ! -e $log/usermod.args && ! -e $log/visudo.args ]] || fail "ubuntu path changed the user"
+[[ -z $(ls "$root/etc/sudoers.d") ]] || fail "ubuntu path wrote a sudoers file"
+grep -q WARNING "$tmp/out" && fail "warning although AllowUsers names ubuntu"
+backups=("$ak".bak-*)
+[[ ${#backups[@]} == 1 ]] && [[ $(<"${backups[0]}") == "$owner_keys" ]] || fail "no backup with the owner's keys"
+check 0 "ci-user, ubuntu, again" ci-user
+[[ $(grep -c 'arm-1-ci-tunnel-key$' "$ak") == 1 ]] || fail "CI key line added twice"
+[[ $(<"$ak") == "$owner_keys"$'\n'"$ci_line" ]] || fail "second run changed the owner's keys"
+check 0 "status, ubuntu" status
+grep -q "^ubuntu: CI key SHA256:" "$tmp/out" || fail "status: CI key fingerprint missing"
+check 0 "remove-ci-key, ubuntu" remove-ci-key
+[[ $(<"$ak") == "$owner_keys" ]] || fail "remove-ci-key did not leave exactly the owner's keys: $(cat "$ak")"
+check 0 "remove-ci-key, ubuntu, again" remove-ci-key
+grep -q 'no CI key installed' "$tmp/out" || fail "second remove-ci-key did not say so"
+[[ $(<"$ak") == "$owner_keys" ]] || fail "second remove-ci-key changed the file"
 
 reset
-check 0 "ci-user" ci-user
-[[ -s "$tmp/conf/arm-1-ci-ed25519" && -s "$tmp/conf/arm-1-ci-ed25519.pub" ]] || fail "key pair not created"
-[[ $(stat -c %a "$tmp/conf/arm-1-ci-ed25519") == 600 ]] || fail "private key is not mode 600"
+check 1 "ci-user, ubuntu missing" ci-user
+[[ ! -e $log/useradd.args ]] || fail "ubuntu created"
+
+# A separate CI user: created, with sudo without a password.
+reset
+printf 'export ARM1_SSH=user@vm.example.org ARM1_CI_USER=ci-deploy\n' >"$tmp/conf/arm-1.vars"
+check 0 "ci-user, ci-deploy" ci-user
 ak="$root/home/ci-deploy/.ssh/authorized_keys"
-pub=$(cut -d' ' -f1,2 "$tmp/conf/arm-1-ci-ed25519.pub")
-[[ $(<"$ak") == "from=\"127.0.0.1,::1\",restrict $pub ci-deploy@arm-1" ]] || fail "authorized_keys: $(cat "$ak")"
+[[ $(<"$ak") == "$ci_line" ]] || fail "ci-deploy authorized_keys: $(cat "$ak")"
 [[ $(stat -c %a "$ak") == 600 && $(stat -c %a "$root/home/ci-deploy/.ssh") == 700 ]] || fail "wrong modes on .ssh"
 [[ $(<"$root/etc/sudoers.d/ci-deploy") == 'ci-deploy ALL=(ALL) NOPASSWD:ALL' ]] || fail "sudoers line wrong"
 [[ $(stat -c %a "$root/etc/sudoers.d/ci-deploy") == 440 ]] || fail "sudoers file is not mode 440"
 grep -q '^-cqf ' "$log/visudo.args" || fail "sudoers not checked with visudo"
 grep -qx '\-p \* ci-deploy' "$log/usermod.args" || fail "password not set to *"
-grep -q 'BEGIN OPENSSH PRIVATE KEY' "$tmp/out" "$log"/*.args && fail "private key printed or in an argument list"
-cp "$tmp/conf/arm-1-ci-ed25519" "$tmp/key.first"
-
-check 0 "ci-user again" ci-user
-cmp -s "$tmp/conf/arm-1-ci-ed25519" "$tmp/key.first" || fail "key pair replaced on a second run"
+check 0 "ci-user, ci-deploy, again" ci-user
 [[ $(grep -c . "$log/useradd.args") == 1 ]] || fail "user created twice"
-backups=("$ak".bak-*)
-[[ ${#backups[@]} == 1 && -e ${backups[0]} ]] || fail "previous authorized_keys not kept"
-
-FAKE_SSHD_T=$'allowusers owner\n' check 0 "ci-user, sshd AllowUsers set" ci-user
+FAKE_SSHD_T=$'allowusers ubuntu\n' check 0 "ci-user, ci-deploy, AllowUsers ubuntu" ci-user
 grep -q 'WARNING: sshd limits logins' "$tmp/out" || fail "no warning about AllowUsers"
+FAKE_SSHD_T=$'allowusers ubuntu ci-deploy@127.0.0.1 ci-deploy@::1\n' check 0 "ci-user, ci-deploy, drop-in added" ci-user
+grep -q WARNING "$tmp/out" && fail "warning although AllowUsers names ci-deploy"
+check 0 "remove-ci-key, ci-deploy" remove-ci-key
+[[ ! -s $ak ]] || fail "CI key still installed"
+printf 'export ARM1_SSH=user@vm.example.org\n' >"$tmp/conf/arm-1.vars"
 
-check 0 "status" status
-grep -qx 'cloudflared-arm-1.service: active' "$tmp/out" || fail "status: service state missing"
-grep -q 'ED25519' "$tmp/out" || fail "status: key fingerprint missing"
-
-check 0 "remove-ci-key" remove-ci-key
-[[ ! -e $ak ]] || fail "key still installed"
-revoked=("$ak".revoked-*)
-[[ -e ${revoked[0]} ]] || fail "removed key not kept as .revoked-<time>"
-check 0 "remove-ci-key again" remove-ci-key
-grep -q 'no CI key installed' "$tmp/out" || fail "second remove-ci-key did not say so"
+reset
+mv "$tmp/conf/arm-1-ci-ed25519.pub" "$tmp/pub.moved"
+check 1 "ci-user without a public key" ci-user
+mv "$tmp/pub.moved" "$tmp/conf/arm-1-ci-ed25519.pub"
+grep -q 'PRIVATE KEY' "$log"/*.args "$tmp/out" 2>/dev/null && fail "a private key appeared"
 
 check 1 "unknown subcommand" install
 

@@ -9,16 +9,16 @@ Agents cannot run these steps: they need the state passphrase.
 Outside the repository; `INFRA_CONFIG_DIR` overrides the directory. Names and
 purpose only:
 
-| File                  | Purpose                                                                  |
-| --------------------- | ------------------------------------------------------------------------ |
-| `bootstrap.vars`      | exports tenancy, region, identity domain URL, repository and bucket name |
-| `state-passphrase`    | state encryption passphrase, mode 600, also in the password manager      |
-| `stack-oci.vars`      | exports the availability domains and the budget alert email              |
-| `import-stack-oci.sh` | one-time `tofu import` of the existing resources, with their OCIDs       |
-| `micro-1.vars`        | exports the Cloudflare account id, zone id, hostname and `MICRO1_SSH`    |
-| `cloudflare-token`    | Cloudflare API token (permissions below), mode 600                       |
-| `arm-1.vars`          | exports the Cloudflare account id, zone id, two hostnames, `ARM1_SSH`    |
-| `arm-1-ci-ed25519`    | CI key pair for arm-1 (and `.pub`), created by `vm-env.sh ci-user`       |
+| File                   | Purpose                                                                  |
+| ---------------------- | ------------------------------------------------------------------------ |
+| `bootstrap.vars`       | exports tenancy, region, identity domain URL, repository and bucket name |
+| `state-passphrase`     | state encryption passphrase, mode 600, also in the password manager      |
+| `stack-oci.vars`       | exports the availability domains and the budget alert email              |
+| `import-stack-oci.sh`  | one-time `tofu import` of the existing resources, with their OCIDs       |
+| `micro-1.vars`         | exports the Cloudflare account id, zone id, hostname and `MICRO1_SSH`    |
+| `cloudflare-token`     | Cloudflare API token (permissions below), mode 600                       |
+| `arm-1.vars`           | exports Cloudflare account id, zone id, team name, two hostnames, SSH    |
+| `arm-1-ci-ed25519.pub` | CI public key for arm-1; the private key is never kept on the laptop     |
 
 The Cloudflare API token needs, for `bootstrap/micro-1`: Account, Cloudflare Tunnel,
 Edit; Zone, DNS, Edit. `bootstrap/arm-1` needs in addition: Account, Access: Apps and
@@ -113,14 +113,25 @@ upgrades by `stacks/k3s`, planned), the k3s API later.
   for everything else; a DNS record per hostname; the Access service token `arm-1-ci`
   (valid one year); one self-hosted Access application covering both hostnames whose
   only policy is a Service Auth policy that includes that token. No identity-provider
-  login, no bypass. Its state stays local and encrypted.
-- `vm-env.sh` (laptop, over the owner's own SSH session on port 22): installs
-  cloudflared on arm-1 as the systemd service `cloudflared-arm-1.service` and creates
-  the CI user `ci-deploy`.
-- `github-env.sh` (laptop): sends the CI values to the `production` environment; see
+  login, no bypass. Both routes also make cloudflared on arm-1 check the Access token
+  for that application (`origin_request.access`, `required = true`): if the
+  application is ever removed or loosened, cloudflared still refuses the connection.
+  cloudflared does this check before it hands a request to an `ssh://` or `tcp://`
+  origin (cloudflared 2026.12.0, `proxy/proxy.go`). Its state stays local and
+  encrypted.
+- `vm-env.sh` (laptop, over the owner's own SSH session on port 22; the owner's account
+  needs `sudo` without a password): installs cloudflared on arm-1 as the systemd
+  service `cloudflared-arm-1.service` and installs the CI key.
+- `github-env.sh` (laptop): creates the CI key pair and sends the CI values to the
+  `production` environment; see
   [secrets-and-rotation.md](secrets-and-rotation.md#arm-1-ci-access).
 - `scripts/arm1-ssh.sh`: how a workflow step will open SSH through the tunnel. No
   workflow uses it yet.
+
+`arm-1.vars` exports `TF_VAR_cloudflare_account_id`, `TF_VAR_cloudflare_zone_id`,
+`TF_VAR_team_name` (the Zero Trust team name), `TF_VAR_ssh_hostname`,
+`TF_VAR_kube_hostname`, `ARM1_SSH` (the owner's `user@host` for arm-1) and optionally
+`ARM1_CI_USER` (default `ubuntu`).
 
 Both hostnames must be in a zone with Bot Fight Mode off: `cloudflared access` on a
 GitHub runner meets the same 403 as the Digger CLI
@@ -137,45 +148,70 @@ token consumes no seat. Onboarding asks for payment details even on the Free pla
 
 The release binary, pinned by version and SHA-256 in `vm-env.sh` (the same version as
 the micro-1 image), under `/opt/cloudflared/<version>/`, as a systemd service with
-`--post-quantum` and a dynamic user. It needs neither Docker nor host networking to
-reach `localhost:22` and `:6443`, and keeps running when k3s takes over container
-workloads. The tunnel token is piped over SSH into `/etc/cloudflared/arm-1.env`
-(root only, mode 600) and appears on no command line. An existing
-`/usr/local/bin/cloudflared` is left as it is. Dependabot does not update this pin.
+`--post-quantum`. It needs neither Docker nor host networking to reach `localhost:22`
+and `:6443`, and keeps running when k3s takes over container workloads. An existing
+`/usr/local/bin/cloudflared` or `/etc/cloudflared` is left as it is. Dependabot does
+not update this pin.
 
-### The CI user `ci-deploy`
+- The tunnel token is piped over SSH into `/etc/cloudflared-arm-1/token` (directory
+  700, file 600, root). systemd passes it as a credential (`LoadCredential=`) and
+  cloudflared reads it with `--token-file`: it is on no command line and not in the
+  process environment.
+- The service runs with a dynamic user, `NoNewPrivileges=yes`, no capabilities,
+  `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectKernelLogs`, address
+  families `AF_INET AF_INET6 AF_UNIX AF_NETLINK` (netlink: Go reads the interface
+  list through it) and `SystemCallFilter=@system-service`. Not yet run under these
+  settings: if cloudflared fails to start, `journalctl -u cloudflared-arm-1` names
+  the setting.
 
-- `sudo` without a password (`/etc/sudoers.d/ci-deploy`, checked with `visudo`):
-  installing and upgrading k3s needs root. Whoever holds the CI key and the service
-  token is root on arm-1.
-- No password (`*`), login by key only. Its `authorized_keys` line is
-  `from="127.0.0.1,::1",restrict ssh-ed25519 ...`: the key works only from loopback,
-  that is through the tunnel (cloudflared connects to `localhost:22`), never on the
-  public port 22. `restrict` turns off port, agent and X11 forwarding and the PTY.
-- sshd is not changed. If the existing sshd configuration limits logins with
-  `AllowUsers` or `AllowGroups`, `vm-env.sh ci-user` and `status` print a warning and
-  `ci-deploy` is refused until the owner adds a drop-in, for example
-  `AllowUsers ci-deploy@127.0.0.1 ci-deploy@::1` (each `AllowUsers` line adds to the
-  list). Without such a limit, adding that line would lock every other user out.
+### The CI login user
+
+`ARM1_CI_USER` in `arm-1.vars` selects it; the owner decides.
+
+- **`ubuntu` (default)**: no sshd change, because sshd on arm-1 has `AllowUsers
+  ubuntu`. `vm-env.sh ci-user` only adds one line to `ubuntu`'s `authorized_keys`,
+  after a copy (`authorized_keys.bak-<time>`). The owner's lines stay as they are, in
+  their order. No user and no sudoers file is created; `ubuntu` already has `sudo`
+  without a password.
+- **Any other name, for example `ci-deploy`**: `ci-user` creates that user with no
+  password (`*`, key login only) and `sudo` without a password
+  (`/etc/sudoers.d/<user>`, checked with `visudo`). sshd refuses it until the owner
+  adds, by hand, a drop-in under `/etc/ssh/sshd_config.d/` with
+  `AllowUsers ubuntu ci-deploy@127.0.0.1 ci-deploy@::1` and reloads sshd. `ci-user`
+  and `status` warn while `AllowUsers` does not name the user.
+
+Either way the CI user is root on arm-1: k3s install and upgrades need root. Whoever
+holds the CI key and the service token is root on arm-1.
+
+The CI key line is
+`from="127.0.0.1,::1",restrict ssh-ed25519 <key> arm-1-ci-tunnel-key`. The key works
+only from loopback, that is through the tunnel (cloudflared connects to
+`localhost:22`), never on the public port 22. `restrict` turns off port, agent and X11
+forwarding and the PTY. The fixed comment `arm-1-ci-tunnel-key` marks the line:
+`ci-user` replaces only that line, `remove-ci-key` removes only that line.
 
 ### Steps, in order
 
 From the repository root on the laptop. Needs `arm-1.vars`, the token permissions
-above, and `cloudflared` on the laptop for the last check.
+above, `XDG_RUNTIME_DIR` on tmpfs, and `cloudflared` on the laptop for the tunnel
+check in `rotate-key`.
 
 ```sh
 bootstrap/arm-1/run.sh init
 bootstrap/arm-1/run.sh plan
 bootstrap/arm-1/run.sh apply             # tunnel, DNS, service token, Access app
 bootstrap/arm-1/vm-env.sh cloudflared    # service on arm-1, tunnel token over SSH
-bootstrap/arm-1/vm-env.sh ci-user        # key pair (laptop), ci-deploy, key (VM)
-bootstrap/arm-1/vm-env.sh status         # service active, key, sshd user limits
-bootstrap/arm-1/github-env.sh push       # 6 arm-1 secrets to production
-bootstrap/arm-1/github-env.sh check      # SSH through tunnel and Access, as CI would
+bootstrap/arm-1/github-env.sh push       # 6 values; confirm the host key fingerprint
+bootstrap/arm-1/github-env.sh rotate-key # key pair, key line on arm-1, private key, check
+bootstrap/arm-1/vm-env.sh status         # service, CI key, sshd user limits
 ```
 
+`push` shows the fingerprint of arm-1's Ed25519 host key, read over the owner's SSH
+session. Compare it with the VM console (`sudo ssh-keygen -lf
+/etc/ssh/ssh_host_ed25519_key.pub` in the OCI console connection) before answering
+`y`; that key is pinned for CI.
+
 `vm-env.sh` subcommands can run again: `cloudflared` downloads only when the pinned
-binary is missing and rewrites the token and unit; `ci-user` keeps the user and key
-pair and rewrites `authorized_keys` (the previous file stays as
-`authorized_keys.bak-<time>`). `remove-ci-key` is a kill switch; see
+binary is missing and rewrites the token and unit; `ci-user` replaces the marked line.
+`remove-ci-key` is a kill switch; see
 [secrets-and-rotation.md](secrets-and-rotation.md#arm-1-ci-access).

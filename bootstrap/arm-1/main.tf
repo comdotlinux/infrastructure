@@ -66,6 +66,26 @@ variable "kube_hostname" {
   sensitive   = true
 }
 
+variable "team_name" {
+  description = "Zero Trust team name (the <team> of <team>.cloudflareaccess.com); cloudflared checks the Access token against it."
+  type        = string
+  sensitive   = true
+}
+
+locals {
+  # cloudflared itself also refuses a request without a valid Access token for this
+  # application, so the hostnames stay closed if the application is removed or loosened.
+  # It checks before handing the connection to an ssh:// or tcp:// origin
+  # (cloudflared 2026.12.0 proxy/proxy.go, ProxyHTTP).
+  require_access = {
+    access = {
+      required  = true
+      team_name = var.team_name
+      aud_tag   = [cloudflare_zero_trust_access_application.arm1.aud]
+    }
+  }
+}
+
 resource "cloudflare_zero_trust_tunnel_cloudflared" "arm1" {
   account_id = var.cloudflare_account_id
   name       = "arm-1-ci"
@@ -79,13 +99,15 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "arm1" {
   config = {
     ingress = [
       {
-        hostname = var.ssh_hostname
-        service  = "ssh://localhost:22"
+        hostname       = var.ssh_hostname
+        service        = "ssh://localhost:22"
+        origin_request = local.require_access
       },
       {
         # Nothing listens on 6443 until k3s is installed (stacks/k3s).
-        hostname = var.kube_hostname
-        service  = "tcp://localhost:6443"
+        hostname       = var.kube_hostname
+        service        = "tcp://localhost:6443"
+        origin_request = local.require_access
       },
       {
         service = "http_status:404"
