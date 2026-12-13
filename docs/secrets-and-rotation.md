@@ -353,21 +353,35 @@ and descriptions hold no values or identifiers.
   1. On the laptop, create `ci-policy-test` and `authentik-ci-policy-test` in the vault,
      each with the value `test` (as in [Writing a new version](#writing-a-new-version),
      with `create-base64`).
-  2. On a throwaway branch, add a step after `OCI login` that prints only exit codes:
+  2. On a throwaway branch, add a step after `OCI login` with
+     `env: { OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }} }`. It looks the vault
+     up at run time and prints only exit codes and names:
 
      ```sh
+     vault=$(oci kms management vault list --compartment-id "$OCI_TENANCY_OCID" --all \
+       --query 'data[?"display-name"==`secret-store` && "lifecycle-state"==`ACTIVE`].id | [0]' \
+       --raw-output 2>/dev/null)
+     echo "vault lookup: exit $?"
+     [[ -n $vault ]] || { echo "vault lookup: no vault; test void"; exit 1; }
      for n in ci-policy-test authentik-ci-policy-test; do
-       oci secrets secret-bundle get-secret-bundle-by-name --vault-id "$VAULT_ID" \
+       oci secrets secret-bundle get-secret-bundle-by-name --vault-id "$vault" \
          --secret-name "$n" >/dev/null 2>&1
        echo "$n: exit $?"
      done
      ```
 
-     `VAULT_ID` comes from a step variable the owner sets for that run only.
-  3. Open a draft pull request, approve its `production` run, and expect
-     `ci-policy-test: exit 0` and a non-zero exit for `authentik-ci-policy-test`
-     (Oracle answers `NotAuthorizedOrNotFound`). Close the pull request unmerged,
-     delete the branch, and schedule both test secrets for deletion in the Console.
+     Never put the vault's OCID in the workflow file or in any commit: the pull
+     request's `refs/pull/<n>/head` keeps it after the branch is deleted. The lookup
+     may itself be declined, because the CI user's `use vaults` carries a
+     `target.vault.id` condition that a list request may not have; then the run prints
+     `test void`. In that case give the step the OCID through a temporary secret of the
+     `production` environment instead, and delete that secret after the run.
+  3. Open a normal pull request, not a draft (`digger.yml` sets
+     `allow_draft_prs: false`, so a draft gets no Digger job), approve its
+     `production` run, and expect `ci-policy-test: exit 0` and a non-zero exit for
+     `authentik-ci-policy-test` (Oracle answers `NotAuthorizedOrNotFound`). Never merge
+     it: close it, delete the branch, and schedule both test secrets for deletion in
+     the Console.
 
 ### Reading a secret
 
