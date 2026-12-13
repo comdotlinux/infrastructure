@@ -230,8 +230,13 @@ from `authentik-db-owner`; the superuser Secret is disabled.
 | none (Vault only)       | akadmin password                    | the owner, at the `vm-env.sh` prompt      | `authentik-admin-password`              | the owner                   |
 
 Anyone with root on arm-1 (the owner, and the CI key: see
-[arm-1 CI access](#arm-1-ci-access)) can read the Secrets. The Vault copies can be read
-by the owner's OCI session and by the CI user (see [Oracle Vault](#oracle-vault)).
+[arm-1 CI access](#arm-1-ci-access)) can read the Secrets, and so can every Digger job
+that gets the k3s kubeconfig, which is cluster admin ([platform.md](platform.md)): a
+plan from a pull request's head, once the owner approves it, could read every working
+copy in namespace `authentik`. CI cannot read the Vault copies; it can read every
+working copy in namespace `authentik` (cluster-admin kubeconfig, root over SSH). The
+owner's plan review is the barrier. Only the owner's OCI session reads the Vault copies
+(see [Oracle Vault](#oracle-vault)).
 The tunnel token and the backup key were in the laptop's encrypted local state before
 they had a Vault copy; they stay there too.
 
@@ -331,13 +336,38 @@ and descriptions hold no values or identifiers.
   [Vault policy reference](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/keypolicyreference.htm),
   the pattern syntax from
   [Policy Syntax](https://docs.oracle.com/en-us/iaas/Content/Identity/Concepts/policysyntax.htm)).
-  So no Digger job can read, change or schedule the deletion of an authentik copy. No
-  pipeline reads the Vault yet. A request that carries no secret name fails the
+  So no Digger job can read, change or schedule the deletion of an authentik Vault
+  copy; the working copies on arm-1 stay readable from CI (see
+  [authentik on arm-1](#authentik-on-arm-1)). No pipeline reads the Vault yet. A request that carries no secret name fails the
   condition and is declined ("Variables Not Applicable to a Request Result in a
   Declined Request", same page); listing works through `inspect secrets`. Not yet
   tested: that Oracle evaluates `!=` against a pattern as written, and whether
   `CreateSecret` carries `target.secret.name` (if not, CI cannot create secrets until
   the policy grants it separately).
+
+  Owner test, not yet run. It needs the CI identity, which exists only inside an
+  approved `production` job after the `OCI login` step of
+  `.github/workflows/digger_workflow.yml`. Use two dummy secrets, never a real
+  authentik copy, so that a failed restriction leaks nothing into the public log:
+
+  1. On the laptop, create `ci-policy-test` and `authentik-ci-policy-test` in the vault,
+     each with the value `test` (as in [Writing a new version](#writing-a-new-version),
+     with `create-base64`).
+  2. On a throwaway branch, add a step after `OCI login` that prints only exit codes:
+
+     ```sh
+     for n in ci-policy-test authentik-ci-policy-test; do
+       oci secrets secret-bundle get-secret-bundle-by-name --vault-id "$VAULT_ID" \
+         --secret-name "$n" >/dev/null 2>&1
+       echo "$n: exit $?"
+     done
+     ```
+
+     `VAULT_ID` comes from a step variable the owner sets for that run only.
+  3. Open a draft pull request, approve its `production` run, and expect
+     `ci-policy-test: exit 0` and a non-zero exit for `authentik-ci-policy-test`
+     (Oracle answers `NotAuthorizedOrNotFound`). Close the pull request unmerged,
+     delete the branch, and schedule both test secrets for deletion in the Console.
 
 ### Reading a secret
 

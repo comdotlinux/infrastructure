@@ -79,28 +79,49 @@ Written, tested with `tofu validate` only; not yet applied. For the database of
 `stacks/authentik` (planned), all on the laptop because the CI
 user has no Object Storage or IAM rights:
 
-- the bucket `authentik-backups`: Standard tier, no public access, object
-  versioning on, in the root compartment;
-- two lifecycle rules: objects older than 14 days are deleted (they become previous
-  versions), and previous versions are deleted for good 7 days after they became
-  previous. Oracle requires a policy for them (`Allow service
-  objectstorage-<region> to manage object-family`, with the individual permissions
-  of Oracle's "Using Object Lifecycle Management", limited to this bucket by
-  `target.bucket.name`; `OBJECT_VERSION_DELETE` is needed for the second rule);
+- the compartment `authentik-backups`, a child of the root compartment, and the
+  quota `authentik-backups-cap`: `set object-storage quota storage-bytes to
+  8589934592 in compartment authentik-backups`, the form of Oracle's
+  [Object Storage Quotas](https://docs.oracle.com/en-us/iaas/Content/Quotas/Concepts/resourcequotas_topic-Object_Storage_Quotas.htm)
+  example. It applies in addition to the tenancy-wide 10 GiB of
+  `always-free-cap-services`, so whoever holds the backup key can fill at most 8 GiB
+  and cannot take the space the state bucket needs. `tofu destroy` leaves the
+  compartment in Oracle (provider default `enable_delete = false`);
+- the bucket `authentik-backups` in that compartment: Standard tier, no public
+  access, object versioning on;
+- three lifecycle rules: objects older than 30 days are deleted (they become previous
+  versions); previous versions are deleted for good 7 days after they became
+  previous; multipart uploads not committed after 2 days are aborted (target
+  `multipart-uploads`, action `ABORT`; a failed base backup leaves parts that count
+  as storage until then). Oracle requires a policy for them (`Allow service
+  objectstorage-<region> to manage object-family in compartment id <compartment>`,
+  with the individual permissions of Oracle's "Using Object Lifecycle Management",
+  limited to this bucket by `target.bucket.name`; `OBJECT_VERSION_DELETE` is needed
+  for the second rule, `OBJECT_DELETE` covers `AbortMultipartUpload`);
 - the user `authentik-backup-s3`, built like `tofu-state-s3`, its Customer Secret
   Key, and a policy that lets it list, read, write and delete objects in this bucket
   only. It has neither `OBJECT_VERSION_DELETE` nor `BUCKET_UPDATE`;
 - the Notifications topic `authentik-backups` with an email subscription to
-  `TF_VAR_alarm_email` (sensitive, only in `bootstrap.vars`), and two Monitoring
-  alarms on it:
+  `TF_VAR_alarm_email` (sensitive, only in `bootstrap.vars`), and three Monitoring
+  alarms on it, in the backup compartment:
   - **no writes for 1 hour**: `PutRequests[1h]{resourceDisplayName =
     "authentik-backups"}.groupBy(resourceDisplayName).absent(72h)`. WAL archiving
     has stopped. It fires when the metric has no data point for a whole hour, repeats
     every 12 hours and resets after the absence detection period of 72 hours, the
     maximum (Oracle Monitoring, "Customizing the Absence Detection Period").
-  - **bucket above 8 GiB**: `StoredBytes[1h]{...}.max() > 8589934592`. StoredBytes
+  - **bucket above 6 GiB**: `StoredBytes[1h]{...}.max() > 6442450944`. StoredBytes
     is emitted every hour (Oracle, "Object Storage Metrics"); a one-hour window always
-    holds the latest value, so the alarm does not flap. The quota is 10 GiB.
+    holds the latest value, so the alarm does not flap. It sits below the
+    compartment's 8 GiB quota, so it warns before writes fail.
+  - **more than 1500 requests a day**: `AllRequests[1d]{...}.sum() > 1500`.
+    AllRequests is "The total number of all HTTP requests made in a bucket", with the
+    dimension `resourceDisplayName`
+    ([Object Storage Metrics](https://docs.oracle.com/en-us/iaas/Content/Object/Reference/objectstoragemetrics.htm));
+    `1d` is a valid alarm interval
+    ([MQL reference](https://docs.oracle.com/en-us/iaas/Content/Monitoring/Reference/mql.htm)).
+    1500 a day is about 45,000 a month, close to the 50,000 Object Storage requests
+    a month of Always Free, which the state bucket shares. Nothing caps requests;
+    beyond the allowance a Pay As You Go account is billed.
 
 Why versioning: the backup key sits in a Secret on arm-1, so root there (the owner,
 and the CI key) could delete every backup with it. In a bucket with versioning on, a
@@ -123,12 +144,17 @@ any other (same page). Once on, versioning can only be suspended, not turned off
 `previous-object-versions` is in the oci provider 9.16.0 docs
 (`oci_objectstorage_object_lifecycle_policy`, `rules.target`).
 
-Cost: Object Storage stays inside the 10 GiB quota of `always-free-cap-services`.
-Previous versions are stored bytes and are inside that quota too (an inference: the
-quota's description is "Total storage size in bytes"). The Always Free allowance also
-has a limit of 50,000 Object Storage API requests a month (Always Free resources
-page); WAL archiving makes at most 288 uploads a day, about 8,600 a month, plus the
-base backups and the retention runs.
+Cost: Object Storage stays inside the 8 GiB compartment quota and the 10 GiB quota
+of `always-free-cap-services`. Previous versions are stored bytes and are inside
+those quotas too (an inference: the quota's description is "Total storage size in
+bytes"). Compartments and quotas have no line item in Oracle's
+[price list](https://www.oracle.com/cloud/price-list/), where Identity and Access
+Management is priced per user only; no Oracle page found says in words that they are
+free. The Always Free allowance also has a limit of 50,000 Object Storage API
+requests a month (Always Free resources page); WAL archiving makes at most 288
+uploads a day, about 8,600 a month, plus the daily base backup and one retention run
+a day (`stacks/authentik` sets the interval to 24 hours; docs/authentik.md has the
+estimate).
 Oracle's Always Free resources page lists 500 million Monitoring ingestion and 1
 billion retrieval data points and 1000 email notifications a month.
 
@@ -137,7 +163,10 @@ the service permission (if not, the apply of the lifecycle rule fails with a
 permissions error); that `PutRequests` carries the bucket's `resourceDisplayName`
 dimension as the query expects; that the absence alarm fires and resets as
 described. Oracle emits bucket metrics only once the bucket holds an object, so
-neither alarm can fire before the first backup. That Oracle's S3 Compatibility API
+no alarm can fire before the first backup. That an alarm accepts `AllRequests`,
+which Oracle lists under "custom query metric charts" of Metrics Explorer. That the
+compartment quota applies on top of the tenancy quota as described. That Oracle's S3
+Compatibility API
 behaves like the native API with versioning (a `DeleteObjects` without version IDs
 makes delete markers; `ListObjectsV2`, which Barman Cloud uses, hides delete-marked
 objects): Oracle's S3 pages say only that the API "supports version ids". That
@@ -396,7 +425,16 @@ Where each value is made, so that it passes through the fewest places:
   script) gets the password at the next run; type authentik's current one.
 
 A "kept" Secret that already exists on arm-1 must hold its Vault value; if one
-differs, the script stops before it writes anything to arm-1 and names the Secret.
+differs, the script stops before it writes anything to the Vault or to arm-1 and
+names the Secret. It compares first (a `check-only` pass of the same script on
+arm-1), then writes the Vault copies, then the Secrets.
+
+The script labels namespace `authentik` for Pod Security Admission on every run:
+`pod-security.kubernetes.io/enforce=baseline`, with `warn` and `audit` at
+`restricted`
+([Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/)).
+A pod that breaks the baseline profile is refused; one that breaks only the
+restricted profile is admitted with a warning.
 If the Deployment `cloudflared` exists, the script restarts it so that a new tunnel
 token takes effect.
 
@@ -424,7 +462,7 @@ From the repository root on the laptop. First add `TF_VAR_alarm_email` to
 `bootstrap.vars` and `TF_VAR_auth_hostname` to `arm-1.vars`.
 
 ```sh
-bootstrap/state/run.sh plan -out=authentik.tfplan   # expected: 10 to add, 0 to change, 0 to destroy
+bootstrap/state/run.sh plan -out=authentik.tfplan   # expected: 13 to add, 0 to change, 0 to destroy
 bootstrap/state/run.sh apply authentik.tfplan
 # confirm the subscription in the email from Oracle Notifications
 bootstrap/arm-1/run.sh plan -out=authentik.tfplan   # expected: 3 to add, 0 to change, 0 to destroy

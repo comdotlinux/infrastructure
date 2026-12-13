@@ -63,6 +63,7 @@ manifest_name() { sed -n 's/^  name: //p' "$1" | head -n 1; }
 case "$*" in
   "get namespace authentik") [[ -e $db/namespace ]] ;;
   "create namespace authentik") [[ ! -e $db/namespace ]] && : >"$db/namespace" ;;
+  "label namespace authentik --overwrite "*) [[ -e $db/namespace ]] && printf '%s\n' "${@:5}" >"$db/namespace" ;;
   "get secret "*" -o jsonpath={.data."*"}")
     [[ -e $db/secret/$3 ]] || exit 1
     key=${5#jsonpath=\{.data.}
@@ -383,6 +384,8 @@ reset
 new_vault
 check 0 "authentik-secrets" authentik-secrets <"$tmp/pw"
 [[ -e $root/k8s/namespace ]] || fail "namespace authentik not created"
+grep -qx 'pod-security.kubernetes.io/enforce=baseline' "$root/k8s/namespace" || fail "namespace authentik: baseline not enforced"
+grep -qx 'pod-security.kubernetes.io/warn=restricted' "$root/k8s/namespace" || fail "namespace authentik: no restricted warning"
 while read -r name _; do
   [[ $(versions "$name") == 1 ]] || fail "Vault $name: not exactly one version"
   [[ $(<"$FAKE_VAULT/$name/description") == *"in namespace authentik on arm-1"* ]] || fail "Vault $name: no description"
@@ -458,6 +461,15 @@ cp "$root/k8s/secret/cloudflared-authentik" "$tmp/token.before"
 check 1 "authentik-secrets, working copy differs from Vault" authentik-secrets </dev/null
 grep -q 'differs from the Vault copy; nothing written' "$tmp/out" || fail "no reason given for the refusal"
 cmp -s "$root/k8s/secret/cloudflared-authentik" "$tmp/token.before" || fail "a Secret written although a once value differs"
+# A refused run writes nothing to the Vault either: not a changed state value, and not
+# a new once value made because its Vault copy is gone while the Secret still exists.
+tokens=$(versions authentik-tunnel-token)
+FAKE_AK_TOKEN=fake-authentik-tunnel-token-refused check 1 "authentik-secrets, refused, changed token" authentik-secrets </dev/null
+[[ $(versions authentik-tunnel-token) == "$tokens" ]] || fail "a refused run added a Vault version"
+mv "$FAKE_VAULT/authentik-secret-key" "$tmp/secret-key.moved"
+check 1 "authentik-secrets, refused, Vault copy gone" authentik-secrets </dev/null
+[[ ! -e $FAKE_VAULT/authentik-secret-key ]] || fail "a refused run created a Vault copy"
+mv "$tmp/secret-key.moved" "$FAKE_VAULT/authentik-secret-key"
 mv "$root/k8s/secret/authentik-bootstrap" "$tmp/bootstrap.moved"
 check 1 "check, a Secret missing on arm-1" check
 grep -qx 'authentik-bootstrap-password-hash: no working copy' "$tmp/out" || fail "check: missing working copy not reported"

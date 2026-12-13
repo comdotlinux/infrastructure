@@ -193,8 +193,9 @@ None are in this repository. Every OpenTofu variable or output that carries one 
 - **Oracle Vault** (`bootstrap/state`, applied, empty): a free shared vault with a
   software-protected key. `bootstrap/arm-1/vm-env.sh authentik-secrets` writes a copy
   of every authentik value there with the owner's OCI session before it sends the
-  value to arm-1 (written, tested with stubs, not yet run). The CI user can read
-  these copies too, though no pipeline needs them.
+  value to arm-1 (written, tested with stubs, not yet run). The CI user's policy
+  excludes `authentik-*` secrets (not yet tested); CI can still read the working
+  copies on arm-1 through the cluster-admin kubeconfig.
 - `micro-1` keeps its own local `secrets.env`.
 
 Each entry, its source and how to rotate it:

@@ -180,8 +180,13 @@ for name in "${order[@]}"; do
       { echo "Secret $name: $key differs from the Vault copy; nothing written" >&2; exit 1; }
   done
 done
+# check-only: the comparison above, before anything is written to the Vault.
+[[ $0 != check-only ]] || exit 0
 $k get namespace authentik >/dev/null 2>&1 || $k create namespace authentik >/dev/null
-echo "namespace authentik: present"
+# Pod Security Admission: baseline is enforced; restricted only warns and audits.
+$k label namespace authentik --overwrite pod-security.kubernetes.io/enforce=baseline \
+  pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/audit=restricted >/dev/null
+echo "namespace authentik: present, Pod Security baseline enforced"
 for name in "${order[@]}"; do
   if [[ ${mode[$name]} == once ]] && $k -n authentik get secret "$name" >/dev/null 2>&1; then
     echo "Secret $name: kept, same as the Vault copy"
@@ -386,6 +391,9 @@ print("pbkdf2_sha256$1000000$" + salt + "$" + digest)')
       val[authentik-backup-s3-${o//_/-}]=$("$state_run" output -raw "backup_s3_$o") || die "no backup_s3_$o in bootstrap/state"
     done
     for name in "${names[@]}"; do valid "$name" "${val[$name]:-}"; done
+    # A kept Secret on arm-1 that differs from these values stops the run here, before
+    # the Vault gets a value that arm-1 would then refuse.
+    vm_write | remote "$write_script" check-only
     [[ -z $new_password ]] ||
       vault_put "$admin_pw" "$new_password" "akadmin password of authentik on arm-1; only in the Vault, bootstrap/arm-1/vm-env.sh"
     unset new_password
