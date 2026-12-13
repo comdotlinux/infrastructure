@@ -16,6 +16,8 @@ locals {
   namespace = data.oci_objectstorage_namespace.this.namespace
   # Exact `sub` claim of a GitHub job that declares `environment: <name>`.
   oidc_subject = "repo:${var.github_repository}:environment:${var.github_environment}"
+  # `aud` that scripts/oci-oidc-login.sh requests; GitHub's default audience is refused.
+  oidc_audience = "oci-token-exchange"
 }
 
 # --- State bucket --------------------------------------------------------------
@@ -125,7 +127,9 @@ resource "oci_identity_domains_app" "github_oidc" {
   active          = true
   client_type     = "confidential"
   is_oauth_client = true
-  allowed_grants  = ["client_credentials"]
+  # Oracle's token exchange doc authorises the client through the trust's
+  # oauth_clients and lists no token-exchange grant for the app.
+  allowed_grants = ["client_credentials"]
 
   based_on_template {
     value = "CustomWebAppTemplateId"
@@ -144,8 +148,11 @@ resource "oci_identity_domains_identity_propagation_trust" "github" {
   oauth_clients       = [oci_identity_domains_app.github_oidc.name]
   allow_impersonation = true
   subject_type        = "User"
+  client_claim_name   = "aud"
+  client_claim_values = [local.oidc_audience]
 
-  # First matching rule wins; no match means the exchange is refused.
+  # First matching rule wins; no match means the exchange is refused. The value is
+  # unquoted, as in Oracle's examples (`"username" eq kafka*`, `sub eq *`).
   impersonation_service_users {
     rule  = "sub eq ${local.oidc_subject}"
     value = oci_identity_domains_user.github_ci.id
