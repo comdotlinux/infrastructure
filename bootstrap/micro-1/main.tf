@@ -98,7 +98,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "digger" {
           service  = "http://web:3000"
         },
         {
-          service = "http_status:404"
+          service = "http_status:403"
         },
       ],
     )

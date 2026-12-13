@@ -57,7 +57,7 @@ flowchart LR
   locks and starts jobs. Its tunnel forwards only `/github/webhook` and the `/repos/`
   and `/orgs/` API paths the Digger CLI calls; the GitHub App setup paths are routed
   only while `enable_github_app_setup = true` (set it while creating and installing
-  the GitHub App, then back to `false`). Everything else answers 404 at Cloudflare.
+  the GitHub App, then back to `false`). Everything else answers 403 at Cloudflare (not 404: the Digger CLI treats a 404 on the policy path as "no policy" and allows the job).
 - **GitHub Actions** hosted runners run `tofu plan` and `tofu apply`. They never run
   inside the cluster, because OpenTofu is what builds the cluster.
 - **arm-1** will run k3s, CloudNativePG and authentik (milestone 2, planned).
