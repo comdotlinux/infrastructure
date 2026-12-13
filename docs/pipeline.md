@@ -104,7 +104,8 @@ fork check and no commenter permission check; these guards are ours:
      deployment environments for a workflow run that are waiting for protection
      rules to pass. Anyone with read access to the repository can use this
      endpoint."). Once the list is empty (approved, rejected, or the job skipped)
-     it exits at once. If the approval is still pending 60 minutes after the watcher
+     it exits; an empty first answer is checked once more a minute later, in case
+     GitHub had not yet registered the approval. If the approval is still pending 60 minutes after the watcher
      started, it cancels the run and prints `cancelled run <id>, waiting <n> min`. An
      API error cancels nothing; it asks again on the next tick, and if the state is
      still unknown after the hour the job fails without cancelling. The hour counts
@@ -112,7 +113,7 @@ fork check and no commenter permission check; these guards are ours:
      attempt the guard has just re-checked the pull request head.
    - While the watcher runs, the run should list as `in_progress`, not `waiting`
      (not observed yet), so the scheduled net below sees it only once the watcher
-     has ended. The watcher ends at most about 60 seconds after the approval. Digger's commit statuses come from `digger-job`,
+     has ended. The watcher ends within about two minutes of the approval. Digger's commit statuses come from `digger-job`,
      not from the watcher. A cancelled run shows as cancelled, and `digger-job`
      never starts. A failed watcher marks the run failed even if `digger-job`
      succeeded. The workflow has no `concurrency` group, so the watcher holds

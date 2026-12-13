@@ -3,7 +3,9 @@
 # Every 60 seconds it asks GitHub whether this run still has a deployment waiting for
 # the owner's `production` approval (GET .../actions/runs/{run_id}/pending_deployments).
 #   - Nothing pending any more (approved, rejected, or the gated job ended or was
-#     skipped): exit 0 at once, so the watcher never holds an approved run open.
+#     skipped): exit 0, so the watcher never holds an approved run open. An empty
+#     answer to the first call is not trusted: GitHub may not have registered the
+#     approval yet (watcher and digger-job both start after the guard).
 #   - Still pending 60 minutes after the watcher started: cancel this run, exit 0.
 #   - API error: cancel nothing, ask again on the next tick. If the state is still
 #     unknown after the 60 minutes, exit 1 without cancelling.
@@ -20,11 +22,13 @@ interval=${WATCH_INTERVAL:-60} # WATCH_INTERVAL and WATCH_LIMIT: self-test only
 limit=${WATCH_LIMIT:-3600}
 run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 start=$(date +%s)
+polls=0
 
 while :; do
   # Number of pending deployments, or empty when the call or the JSON fails.
   pending=$(gh api "$run/pending_deployments" 2>/dev/null | jq -er 'length' 2>/dev/null) || pending=""
-  if [[ $pending == 0 ]]; then
+  polls=$((polls + 1))
+  if [[ $pending == 0 ]] && ((polls > 1)); then
     echo "no pending approval, watcher done"
     exit 0
   fi

@@ -60,7 +60,9 @@ check() { # expected-exit expected-calls expected-cancelled name sequence
   fi
 }
 
-check 0 1 "" "nothing pending at the first tick (approved or skipped)" "0"
+check 0 2 "" "nothing pending at the first two ticks (approved or skipped)" "0"
+check 0 60 42 "empty first answer, then pending: cancelled at the hour" "0 1"
+check 0 2 "" "empty first answer, then empty: done after two calls" "0 0"
 check 0 3 "" "approved after 2 minutes" "1 1 0"
 check 0 60 42 "still pending at 60 minutes: cancelled" "1"
 check 0 60 42 "two pending environments, cancelled" "2"
@@ -69,8 +71,8 @@ check 0 60 42 "API errors mid-way, pending at the limit: cancelled" "1 ERR BAD 1
 check 1 60 "" "unknown at the limit: fails, nothing cancelled" "1 1 ERR"
 check 1 60 "" "invalid JSON throughout: fails, nothing cancelled" "BAD"
 FAKE_CANCEL_FAIL=1 check 1 60 "" "cancel call fails: exit 1" "1"
-grep -qxF "cancelled run 42, waiting 60 min" "$tmp/out.3" || { echo "FAIL output line"; failures=$((failures + 1)); }
-grep -qxF "state still unknown after 60 min, nothing cancelled" "$tmp/out.7" ||
+grep -qxF "cancelled run 42, waiting 60 min" "$tmp/out.5" || { echo "FAIL output line"; failures=$((failures + 1)); }
+grep -qxF "state still unknown after 60 min, nothing cancelled" "$tmp/out.9" ||
   { echo "FAIL unknown message"; failures=$((failures + 1)); }
 
 if ((failures)); then echo "$failures failure(s)"; exit 1; fi
