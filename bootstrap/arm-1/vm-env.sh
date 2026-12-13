@@ -60,7 +60,7 @@ case ${1:-} in
     script='version=$0 sha=$1
 IFS= read -r token || true; [[ -n $token ]] || { echo "no tunnel token on stdin" >&2; exit 1; }
 dir=/opt/cloudflared/$version
-if ! echo "$sha  $r$dir/cloudflared" | sha256sum -c --status 2>/dev/null; then
+if ! echo "$sha  $r$dir/cloudflared" | sha256sum -c --status >/dev/null 2>&1; then
   install -d -m 755 "$r/opt/cloudflared" "$r$dir"
   tmp=$(mktemp "$r$dir/cloudflared.XXXXXX")
   curl -fsSL -o "$tmp" "https://github.com/cloudflare/cloudflared/releases/download/$version/cloudflared-linux-arm64"
