@@ -463,7 +463,7 @@ From the repository root on the laptop. First add `TF_VAR_alarm_email` to
 `bootstrap.vars` and `TF_VAR_auth_hostname` to `arm-1.vars`.
 
 ```sh
-bootstrap/state/run.sh plan -out=authentik.tfplan   # expected: 13 to add, 0 to change, 0 to destroy
+bootstrap/state/run.sh plan -out=authentik.tfplan   # expected: 13 to add, 1 to change, 0 to destroy
 bootstrap/state/run.sh apply authentik.tfplan
 # confirm the subscription in the email from Oracle Notifications
 bootstrap/arm-1/run.sh plan -out=authentik.tfplan   # expected: 3 to add, 0 to change, 0 to destroy
@@ -474,5 +474,7 @@ bootstrap/arm-1/vm-env.sh check                     # nine "match", then the aka
 bootstrap/arm-1/vm-env.sh status                    # lists the six Secret names
 ```
 
-Plan files are encrypted and gitignored (`*.tfplan`). Any "destroy" or "must be
-replaced" in either plan is a stop. Not yet run.
+Plan files are encrypted and gitignored (`*.tfplan`). The one change in
+`bootstrap/state` is `oci_identity_policy.github_ci`, updated in place: its secret
+statements gain the `authentik-*` exclusion and `inspect secrets`. Any other change,
+any "destroy" or "must be replaced" in either plan is a stop. Not yet run.
