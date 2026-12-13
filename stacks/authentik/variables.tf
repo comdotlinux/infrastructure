@@ -5,3 +5,12 @@ variable "state_passphrase" {
   type        = string
   sensitive   = true
 }
+
+# false on the first apply: authentik runs without its public tunnel until the owner
+# has checked, through a port-forward, that the initial setup is closed and akadmin
+# can log in (docs/authentik.md). A second pull request sets the default to true.
+variable "tunnel_enabled" {
+  description = "Run cloudflared (one replica) for the public login hostname."
+  type        = bool
+  default     = false
+}

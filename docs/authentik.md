@@ -9,14 +9,14 @@ page through a Cloudflare tunnel. Status: written, tested offline; not yet appli
 All in the namespace `authentik`, through the Digger project `authentik`
 (`depends_on: [platform]`):
 
-| Resource                               | What                                                                  |
-| -------------------------------------- | --------------------------------------------------------------------- |
-| `ObjectStore` `authentik-backups`      | Barman Cloud target `s3://authentik-backups/`, gzip, retention 7 days |
-| `Cluster` `authentik-db`               | PostgreSQL 18, one instance, 5Gi `local-path`, no superuser Secret    |
-| `ScheduledBackup` `authentik-db-daily` | base backup at 03:00 every day, the first one at once                 |
-| Helm release `authentik`               | server and worker, one replica each, bundled PostgreSQL off           |
-| `Deployment` `cloudflared`             | the `authentik` tunnel, `--post-quantum`                              |
-| 3 `NetworkPolicy` objects              | ingress: default deny, server from cloudflared, database              |
+| Resource                               | What                                                                        |
+| -------------------------------------- | --------------------------------------------------------------------------- |
+| `ObjectStore` `authentik-backups`      | Barman Cloud target `s3://authentik-backups/`, gzip, retention 7 days       |
+| `Cluster` `authentik-db`               | PostgreSQL 18, one instance, 5Gi `local-path`, no superuser Secret          |
+| `ScheduledBackup` `authentik-db-daily` | base backup at 03:00 every day, the first one at once                       |
+| Helm release `authentik`               | server and worker, one replica each, bundled PostgreSQL off                 |
+| `Deployment` `cloudflared`             | the `authentik` tunnel, `--post-quantum`; 0 replicas until `tunnel_enabled` |
+| 3 `NetworkPolicy` objects              | ingress: default deny, server from cloudflared, database                    |
 
 Versions, newest stable on 2026-12-13:
 
@@ -24,6 +24,12 @@ Versions, newest stable on 2026-12-13:
   <https://github.com/goauthentik/authentik/releases>), chart 2026.11.0 from
   `oci://ghcr.io/goauthentik/helm-charts`, pinned by its OCI digest; the chart layer
   is the same archive that `charts.goauthentik.io` lists (sha256 `7717d892...ef360`).
+  The digest is enforced: the helm provider 3.3.0 joins repository and chart into
+  `oci://.../authentik@sha256:...` and passes the version to Helm v3.20.2's
+  `LocateChart` (`helm/resource_helm_release.go`, `chartPathOptions`); Helm's
+  `ValidateReference` then pulls `repository@digest` and refuses a `2026.11.0` tag
+  that resolves to another digest ("chart reference digest mismatch",
+  `pkg/registry/client.go`, v3.20.2). Read in source, not tried with a wrong digest.
   The image `ghcr.io/goauthentik/server:2026.11.0` is pinned by digest and has
   `linux/arm64`. authentik has not needed Redis since 2025.10 (release notes 2025.10:
   "authentik no longer uses Redis at all"). The chart sets no `kubeVersion`;
@@ -40,8 +46,10 @@ Not in this stack, and why:
   makes them from the laptop, each with an Oracle Vault copy, so no credential, no S3
   endpoint and no hostname passes through GitHub, a variable or this stack's state
   ([bootstrap.md](bootstrap.md#secrets-for-authentik)). The stack references Secrets
-  by name only and has no variable other than the state passphrase.
-- The bucket, its lifecycle rule and the alarms: `bootstrap/state` (`backup.tf`);
+  by name only. Its variables are the state passphrase and `tunnel_enabled` (see
+  [Order and first login](#order-and-first-login)).
+- The bucket, its compartment and quota, its lifecycle rules and the alarms:
+  `bootstrap/state` (`backup.tf`);
   the CI user has no Object Storage or IAM rights.
 - The tunnel, its route and DNS record: `bootstrap/arm-1` (`authentik.tf`).
 - Outposts, Google sign-in, applications: step 6. The chart's service account and its
@@ -76,7 +84,7 @@ makes no Secret of its own (`authentik.enabled: false`):
 
 No media volume: uploads (custom icons) are not used yet. If they are needed, a
 `local-path` volume shared by server and worker comes first; never the backup bucket,
-whose lifecycle rule deletes everything after 14 days.
+whose lifecycle rule deletes everything after 30 days.
 
 ## Backups
 
@@ -95,17 +103,22 @@ whose lifecycle rule deletes everything after 14 days.
   workaround for S3-compatible stores (plugin-barman-cloud issue #393).
 - **Schedule and retention**: a base backup every day at 03:00, the first one when the
   `ScheduledBackup` is created; continuous WAL archiving; CloudNativePG deletes backups
-  and WAL older than 7 days (`retentionPolicy: 7d`).
+  and WAL older than 7 days (`retentionPolicy: 7d`), checked once a day
+  (`retentionPolicyIntervalSeconds: 86400` in `instanceSidecarConfiguration`; the
+  plugin's default is 1800, `api/v1/objectstore_types.go`, v0.16.0).
 
 ### Retention and the lifecycle rule
 
-The bucket's first lifecycle rule deletes every object older than 14 days. It is a backstop
-for a broken retention, not the retention: it must stay longer than the retention
-plus the interval between base backups (7 + 1 days), or it could delete WAL that the
-oldest kept base backup needs. A lifecycle rule cannot tell whether a newer backup
-exists. If archiving stops, nothing new arrives, and after 14 days the rule deletes the
-last good backup. Alarm 1 ("no writes for 1 hour", by email) is what protects it: act
-on it within days.
+The bucket's first lifecycle rule deletes every object older than 30 days. It is a
+safety net for a broken retention, not the retention: it must stay longer than the
+retention plus the interval between base backups (7 + 1 days), or it could delete
+WAL that the oldest kept base backup needs. A lifecycle rule cannot tell whether a
+newer backup exists. If base backups keep failing while WAL still arrives, or
+archiving stops altogether, the last good base backup is deleted after 30 days and
+kept 7 more as a previous version. Alarm 1 ("no writes for 1 hour", by email) covers
+archiving only; nothing alarms on failed base backups. The owner checks
+`LastBackupSucceeded` weekly ([PostgreSQL](#postgresql), "Cluster and backup
+status") and acts within those 30 days.
 
 Versioning is on in the bucket. Every delete, by CloudNativePG's retention, by the
 first rule or by anyone holding the backup key, keeps the object as a previous
@@ -122,14 +135,21 @@ day, 4.6 GB before compression. authentik writes to its database all the time (t
 and cache live in PostgreSQL since 2025.10); a forced switch leaves most of a segment
 empty, and gzip shrinks it to a small fraction. Not measured: check the bucket size
 (StoredBytes in the OCI Console) one day after the first backup. Alarm 2 fires above
-8 GiB; the quota is 10 GiB.
+6 GiB; the compartment quota is 8 GiB, beyond which uploads fail.
 
 With versioning, what the retention deletes stays 7 more days, so the bucket holds
 about 15 days of WAL and base backups instead of 8: roughly twice the size measured
-one day after the first backup, times 8. If that estimate passes 8 GiB, shorten
-`retentionPolicy` or the previous-version rule. Each WAL segment is at least one
-upload; 288 a day is about 8,600 of the 50,000 Object Storage requests a month in
-Always Free.
+one day after the first backup, times 8. If that estimate passes 6 GiB, shorten
+`retentionPolicy` or the previous-version rule. The 30-day rule changes nothing while
+the retention works.
+
+Requests, an estimate: each WAL segment is at least one upload, 288 a day at most,
+about 8,600 a month. One retention run a day lists the WAL prefix (about 2,300
+current objects, a few pages of 1,000) and reads each backup's `backup.info`, about a
+dozen requests, some 360 a month; at the plugin's default of every 30 minutes it
+would be about 17,000. The daily base backup adds its upload parts. In total roughly
+10,000 of the 50,000 Object Storage requests a month in Always Free, which the state
+bucket shares. Alarm 3 fires above 1500 requests a day. Not measured.
 
 ### When archiving fails
 
@@ -190,15 +210,34 @@ provider configuration before approving, as for `stacks/platform`.
 
 ## Order and first login
 
+The public tunnel starts only in a second pull request: if the bootstrap failed in a
+way authentik only logs (an invalid blueprint makes `signals.py` return without
+error), the pods would be ready with the initial setup open.
+
 1. `bootstrap/state` and `bootstrap/arm-1` applied, `vm-env.sh authentik-secrets`
    run ([bootstrap.md](bootstrap.md#steps-for-authentik-in-order)). The DNS record
    exists from then on; the hostname shows a Cloudflare error until cloudflared runs.
-2. The pull request for `stacks/authentik` is planned and applied through Digger.
+2. The pull request for `stacks/authentik` is planned and applied through Digger with
+   `tunnel_enabled = false` (the default): the Deployment `cloudflared` has no
+   replica.
 3. Check: the `Cluster` is healthy, `ContinuousArchiving` is true, the first `Backup`
    completed, objects are in the bucket, pods run, no Service other than `ClusterIP`.
-4. Only then: the owner opens the login page and signs in as `akadmin` with the
-   password typed into `vm-env.sh`, then follows
-   [After the first login](#authentik-login-and-recovery).
+4. Through a port-forward, from the laptop only (both ends on loopback):
+
+   ```sh
+   ssh -L 19000:127.0.0.1:19000 "$ARM1_SSH" \
+     sudo k3s kubectl -n authentik port-forward service/authentik-server 19000:80
+   ```
+
+   Open `http://127.0.0.1:19000/if/flow/initial-setup/`: it must refuse (a message
+   pointing to the root URL, no password form). Then `http://127.0.0.1:19000/`: it
+   must show the login page. Sign in as `akadmin` with the password typed into
+   `vm-env.sh` and enrol the second factor
+   ([After the first login](#authentik-login-and-recovery), step 1). If the setup
+   form appears, stop: do not open the tunnel.
+5. A second pull request sets the default of `tunnel_enabled` to `true`; Digger plans
+   and applies it, cloudflared starts. Then the outside checks of
+   [After the first login](#authentik-login-and-recovery), step 2.
 
 The initial-setup flow is closed twice over in authentik 2026.11.0 source (its docs
 do not say): the setup view redirects away once `Setup` is set, which the bootstrap
@@ -359,6 +398,22 @@ user may do there are in
 arm-1, `bootstrap/arm-1/vm-env.sh restore-secrets` writes every Secret above from its
 Vault copy.
 
+## Disaster recovery
+
+- arm-1 rebuilt: `bootstrap/arm-1/vm-env.sh restore-secrets` writes every Secret from
+  its Vault copy ([Oracle Vault](#oracle-vault)); then the stack is applied again.
+- Database: restore from the bucket with CloudNativePG's recovery bootstrap. Not yet
+  written or tried.
+- Bootstrap hash: authentik validates it only on a fresh install (empty database;
+  `signals.py` returns before the check once `Setup` is set). If authentik moves to a
+  Django whose PBKDF2 iteration default differs from the 1,000,000 of Django 5.2, a
+  fresh install with the stored hash refuses to start (`ImproperlyConfigured`,
+  failing closed). Then regenerate the hash: change the iteration count in
+  `bootstrap/arm-1/vm-env.sh` to the new default, add a new Vault version of
+  `authentik-bootstrap-password-hash` made with it from the Vault's
+  `authentik-admin-password`, and recreate the Secret `authentik-bootstrap` with
+  `restore-secrets`.
+
 ## Not yet tested
 
 - Anything against the cluster: the plan, the apply, the pods, the policies.
@@ -377,6 +432,15 @@ Vault copy.
 - Upgrades of the chart and of PostgreSQL minor versions.
 - The access commands above: psql through `kubectl exec`, the port-forward through
   SSH, `create_recovery_key` in the worker, the MFA menu path.
+- The first-login port-forward: that `kubectl port-forward` reaches the server
+  despite `default-deny-ingress`, and that authentik serves login on
+  `127.0.0.1:19000` although its base URL is the public hostname (it may redirect
+  there; then the check waits for the tunnel).
+- The security contexts of server and worker (`runAsNonRoot` as user 1000, no
+  privilege escalation, no capabilities, `RuntimeDefault` seccomp) on the real pods;
+  checked by rendering the chart only. Namespace `authentik` enforces Pod Security
+  `baseline` and warns on `restricted`.
+- The request estimate and alarm 3.
 - That the initial-setup flow refuses from outside after the first start (step 2 of
   the first login checks it).
 - Versioning with Barman Cloud through Oracle's S3 API: deletes leave delete markers,

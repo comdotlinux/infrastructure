@@ -25,6 +25,12 @@ locals {
   postgres_image    = "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:1c9eaa2c2ac01df8deb789cd992f50d5814fa5b47e97e9ee83849638bd62c93f"
   cloudflared_image = "docker.io/cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254"
 
+  # Container level for authentik server and worker; the chart has no global key for it.
+  authentik_container_security = {
+    allowPrivilegeEscalation = false
+    capabilities             = { drop = ["ALL"] }
+  }
+
   # The bucket made by bootstrap/state (backup.tf).
   backup_bucket = "authentik-backups"
 
@@ -45,8 +51,8 @@ resource "kubernetes_manifest" "object_store" {
     kind       = "ObjectStore"
     metadata   = { name = local.backup_bucket, namespace = local.namespace }
     spec = {
-      # CloudNativePG keeps 7 days; the bucket's 14-day lifecycle rule is a backstop, and
-      # deleted objects stay 7 more days as previous versions (bootstrap/state).
+      # CloudNativePG keeps 7 days; the bucket's 30-day lifecycle rule is a safety net,
+      # and deleted objects stay 7 more days as previous versions (bootstrap/state).
       retentionPolicy = "7d"
       configuration = {
         destinationPath = "s3://${local.backup_bucket}/"
@@ -63,6 +69,9 @@ resource "kubernetes_manifest" "object_store" {
       # Oracle's compat endpoint needs. The checksum settings are the plugin docs'
       # workaround for S3-compatible stores (issue #393).
       instanceSidecarConfiguration = {
+        # One retention run a day instead of every 30 minutes (default 1800): each run
+        # lists the bucket, and Always Free includes 50,000 requests a month.
+        retentionPolicyIntervalSeconds = 86400
         env = [
           { name = "AWS_ENDPOINT_URL_S3", valueFrom = { secretKeyRef = { name = "backup-s3", key = "ENDPOINT_URL" } } },
           { name = "AWS_REQUEST_CHECKSUM_CALCULATION", value = "when_required" },
@@ -155,6 +164,14 @@ resource "helm_release" "authentik" {
       )
       volumes      = [{ name = "postgres-ca", secret = { secretName = "${local.db}-ca", items = [{ key = "ca.crt", path = "ca.crt" }] } }]
       volumeMounts = [{ name = "postgres-ca", mountPath = "/postgres-ca", readOnly = true }]
+      # Pod level for server and worker (the chart merges it with server/worker
+      # securityContext). The image runs as user 1000 (lifecycle/container/Dockerfile).
+      securityContext = {
+        runAsNonRoot   = true
+        runAsUser      = 1000
+        runAsGroup     = 1000
+        seccompProfile = { type = "RuntimeDefault" }
+      }
     }
     # Configuration comes from global.env only: no chart-made Secret.
     authentik  = { enabled = false }
@@ -168,6 +185,7 @@ resource "helm_release" "authentik" {
         requests = { cpu = "100m", memory = "512Mi" }
         limits   = { memory = "1Gi" }
       }
+      containerSecurityContext = local.authentik_container_security
     }
     worker = {
       replicas = 1
@@ -175,6 +193,7 @@ resource "helm_release" "authentik" {
         requests = { cpu = "100m", memory = "512Mi" }
         limits   = { memory = "1Gi" }
       }
+      containerSecurityContext = local.authentik_container_security
     }
   })]
 
@@ -183,7 +202,8 @@ resource "helm_release" "authentik" {
 
 # --- Public tunnel ------------------------------------------------------------------
 # Started after authentik is ready, so the login page is never served before the
-# bootstrap password hash has been read.
+# bootstrap password hash has been read. With tunnel_enabled false (the first apply)
+# it has no replica: the owner checks setup through a port-forward first.
 
 resource "kubernetes_manifest" "cloudflared" {
   manifest = {
@@ -191,7 +211,7 @@ resource "kubernetes_manifest" "cloudflared" {
     kind       = "Deployment"
     metadata   = { name = "cloudflared", namespace = local.namespace }
     spec = {
-      replicas = 1
+      replicas = var.tunnel_enabled ? 1 : 0
       selector = { matchLabels = { "app.kubernetes.io/name" = "cloudflared" } }
       template = {
         metadata = { labels = { "app.kubernetes.io/name" = "cloudflared" } }
