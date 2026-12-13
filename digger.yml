@@ -15,3 +15,12 @@ projects:
     dir: stacks/k3s
     opentofu: true
     apply_requirements: [mergeable, undiverged]
+
+  # cert-manager, CloudNativePG and its Barman Cloud Plugin in the k3s cluster
+  # (docs/platform.md). Needs k3s: depends_on orders the two when one pull request
+  # changes both; it does not run k3s otherwise.
+  - name: platform
+    dir: stacks/platform
+    opentofu: true
+    apply_requirements: [mergeable, undiverged]
+    depends_on: [k3s]

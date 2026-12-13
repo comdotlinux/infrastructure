@@ -141,14 +141,14 @@ rules above and Docker's chains.
 
 ## Kubeconfig for later stacks
 
-Not built yet; the plan for `stacks/platform` and the stacks after it. No kubeconfig
-is stored in state, outputs or GitHub secrets. A job reads
-`/etc/rancher/k3s/k3s.yaml` over `scripts/arm1-ssh.sh` (`sudo -n cat`) into a file
-under `$RUNNER_TEMP` (mode 600), and starts
-`cloudflared access tcp --hostname <kube hostname> --url 127.0.0.1:6443` in the
-background. The file's server is already `https://127.0.0.1:6443`, and the certificate
-is valid for `127.0.0.1`, so it works unchanged with the kubernetes and helm
-providers. `stacks/k3s` itself does not need it.
+Built as `scripts/arm1-kube.sh` for `stacks/platform`, not yet run
+([platform.md](platform.md#how-the-job-reaches-the-kubernetes-api)). No kubeconfig is
+stored in state, outputs or GitHub secrets. The job reads `/etc/rancher/k3s/k3s.yaml`
+over `scripts/arm1-ssh.sh` (`sudo -n cat`) into a file under `$RUNNER_TEMP` (mode
+600), and starts `cloudflared access tcp --hostname <kube hostname> --url
+127.0.0.1:6443` in the background. The file's server is already
+`https://127.0.0.1:6443`, and the certificate is valid for `127.0.0.1`, so it works
+unchanged with the helm provider. `stacks/k3s` itself does not need it.
 
 ## What is public
 
@@ -190,7 +190,7 @@ On 2026-12-13, through Digger on a pull request:
 ## Not yet tested
 
 - A k3s upgrade by a version bump.
-- The kubeconfig path for later stacks (not built).
+- The kubeconfig path for later stacks (built, not yet run: [platform.md](platform.md)).
 - Workloads in the cluster. Pod-to-service traffic under the narrowed rules is so far
   shown only by the system pods running: CoreDNS, metrics-server, Traefik and
   local-path-provisioner. Not checked: that `cni0` is the bridge name on arm-1.

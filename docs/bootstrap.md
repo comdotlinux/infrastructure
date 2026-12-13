@@ -105,7 +105,8 @@ the GitHub App and install the access policy; see
 
 Applied from the laptop (2026-12-13), tested with stubs. It makes the one path
 through which GitHub-hosted runners reach arm-1 without an inbound port: SSH now (k3s
-install and upgrades by `stacks/k3s`; the install has run), the k3s API later.
+install and upgrades by `stacks/k3s`; the install has run), the k3s API for
+`stacks/platform` (not yet run).
 Without the service token both hostnames answer 401. Login and sudo through the
 tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.1.
 
@@ -129,6 +130,8 @@ tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.
   [secrets-and-rotation.md](secrets-and-rotation.md#arm-1-ci-access).
 - `scripts/arm1-ssh.sh`: opens SSH through the tunnel; `stacks/k3s` runs it in the
   Digger job ([k3s.md](k3s.md)).
+- `scripts/arm1-kube.sh`: opens the k3s API through the tunnel for the `platform`
+  Digger job ([platform.md](platform.md)).
 
 `arm-1.vars` exports `TF_VAR_cloudflare_account_id`, `TF_VAR_cloudflare_zone_id`,
 `TF_VAR_team_name` (the Zero Trust team name), `TF_VAR_ssh_hostname`,

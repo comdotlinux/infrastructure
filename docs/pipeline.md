@@ -30,12 +30,15 @@ is mergeable and not diverged, no apply after merge, no draft pull requests.
 
 ## Projects
 
-`digger.yml` has two projects, each with its own state key in the same bucket and the
+`digger.yml` has three projects, each with its own state key in the same bucket and the
 same state and plan encryption:
 
 - `oci` (`stacks/oci`): VMs, network, quotas, budget. Planned and applied.
 - `k3s` (`stacks/k3s`): k3s on arm-1 over SSH through the `arm-1-ci` tunnel
   ([k3s.md](k3s.md)). Planned and applied through Digger on a pull request.
+- `platform` (`stacks/platform`): cert-manager, the CloudNativePG operator and the
+  Barman Cloud Plugin, with Helm over the k3s API ([platform.md](platform.md)).
+  `depends_on: [k3s]`. Not yet applied.
 
 Before the Digger step, the job installs `cloudflared` (release binary pinned by
 version and SHA-256, the same version as on arm-1) into `$RUNNER_TEMP/bin`, copies
@@ -44,6 +47,9 @@ puts that directory on `PATH`. The Digger step gets `TF_VAR_kube_hostname` and t
 values `arm1-ssh.sh` reads, from the `ARM1_*` secrets; the service token under
 cloudflared's names `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`. The
 `ARM1_*` secrets are available to every Digger job, including the `oci` project's.
+For the `platform` project only, a step before Digger runs `scripts/arm1-kube.sh`
+from `.trusted`: the k3s API on `127.0.0.1:6443` through the tunnel and
+`KUBE_CONFIG_PATH` for the helm provider ([platform.md](platform.md#how-the-job-reaches-the-kubernetes-api)).
 After the Digger step, `k3s install log` prints from `$RUNNER_TEMP/k3s-install.log`,
 if a k3s install ran, only the lines with the fixed prefixes of the install script
 and the k3s installer, never ssh or cloudflared messages. The job times out after 30
@@ -270,6 +276,7 @@ Not yet tested live:
 - `github-env.sh rotate-*`.
 - `stacks/k3s`: an upgrade by version bump and workloads in the cluster
   ([k3s.md](k3s.md#not-yet-tested)).
+- `stacks/platform` and `scripts/arm1-kube.sh` ([platform.md](platform.md#not-yet-tested)).
 - The least-privilege OCI access of the CI service user beyond plan and apply: that
   it cannot create or delete the resources of `stacks/oci`, manage secrets outside
   the one vault, or hold API keys, auth tokens or passwords.
