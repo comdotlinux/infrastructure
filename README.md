@@ -20,6 +20,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | `bootstrap/state`: Oracle Vault secret store, vault quota                      | applied; holds no secrets yet                                                                                                                    |
 | `bootstrap/state/github-env.sh`: sets and rotates the pipeline secrets         | `push` run: `production` holds 13 secrets. `rotate-*` not yet run                                                                                |
 | `bootstrap/micro-1`: tunnel, DNS, Digger backend on Docker Compose             | applied; backend receives webhooks through the tunnel                                                                                            |
+| `bootstrap/arm-1`: CI tunnel to arm-1 (SSH, k3s API), Access service token     | written, tested with stubs; not yet applied                                                                                                      |
 | `stacks/oci`: existing VMs, network, quotas, budget                            | imported from the laptop; planned and applied through the pipeline, no changes                                                                   |
 | k3s, CloudNativePG, authentik, Google sign-in (milestone 2)                    | planned                                                                                                                                          |
 
@@ -40,6 +41,8 @@ flowchart LR
       ak --> cnpg[(CloudNativePG<br/>PostgreSQL 19)]
       traefik --> apps[apps behind<br/>authentik outpost]
       cfd2[cloudflared]
+      cfd3[cloudflared arm-1-ci<br/>written, not yet applied] --> sshd[sshd :22<br/>CI key, loopback only]
+      cfd3 -.->|later| k3s
     end
     os[(Object Storage<br/>state + backups)]
     iam[IAM identity domain<br/>OIDC trust]
@@ -53,6 +56,7 @@ flowchart LR
   gha -->|read secrets| vault
   cnpg -->|Barman backups| os
   user([Visitors]) --> cf2[Cloudflare tunnel] --> cfd2 --> traefik
+  gha -.->|SSH, k3s API: Access service token| cf3[Cloudflare tunnel + Access] -.-> cfd3
 ```
 
 - **micro-1** runs the Digger backend (Docker Compose: `digger_backend`, PostgreSQL
@@ -62,8 +66,11 @@ flowchart LR
 - **GitHub Actions** hosted runners run `tofu plan` and `tofu apply`. They never run
   inside the cluster, because OpenTofu is what builds the cluster.
 - **arm-1** will run k3s, CloudNativePG and authentik (milestone 2, planned).
+  GitHub runners will reach its SSH and k3s API through a second tunnel, `arm-1-ci`,
+  that Cloudflare Access opens only for one service token
+  ([docs/bootstrap.md](docs/bootstrap.md#bootstraparm-1); written, not yet applied).
 - **Ingress** uses Cloudflare tunnels: `cloudflared` connects outbound, so no inbound
-  port other than SSH is open on either VM. Both tunnels run with `--post-quantum`.
+  port other than SSH is open on either VM. Every tunnel runs with `--post-quantum`.
 - **State** lives in an Object Storage bucket through its S3-compatible API,
   encrypted by OpenTofu (`pbkdf2` + `aes_gcm`, enforced) before it leaves the runner.
 
@@ -79,9 +86,11 @@ scripts/approval-timeout.sh           cancels Digger runs waiting over 60 min (+
 scripts/digger-guard.sh               App bot or owner run, owner-only, no forks, PR head only (+ self-test)
 scripts/digger-mask.sh                masks the Digger job token and backend hostname
 scripts/oci-oidc-login.sh             GitHub OIDC token -> OCI session token
+scripts/arm1-ssh.sh                   SSH to arm-1 through tunnel and Access (+ self-test); unused yet
 bootstrap/state/                      laptop: state bucket, S3 key user, OIDC trust, Vault secret store
 bootstrap/state/github-env.sh         laptop: sets and rotates the production environment secrets
 bootstrap/micro-1/                    laptop + VM: tunnel, DNS, Digger backend
+bootstrap/arm-1/                      laptop + VM: CI tunnel, Access service token, CI key on arm-1
 stacks/oci/                           pipeline: VMs, network, quotas, budget (milestone 1)
 stacks/k3s/                           planned: k3s on arm-1
 stacks/platform/                      planned: cert-manager, CloudNativePG, Barman plugin, cloudflared
@@ -162,7 +171,8 @@ None are in this repository. Every OpenTofu variable or output that carries one 
 
 - **GitHub `production` environment**: the 13 values a Digger job needs before it
   can reach OCI (three real secrets, the rest identifiers kept out of public logs),
-  set by `bootstrap/state/github-env.sh`.
+  set by `bootstrap/state/github-env.sh`. Seven more for CI access to arm-1 are planned
+  (`bootstrap/arm-1/github-env.sh`, not yet run).
 - **Oracle Vault** (`bootstrap/state`, applied, empty): every other secret, in a free
   shared vault with a software-protected key.
 - `micro-1` keeps its own local `secrets.env`.

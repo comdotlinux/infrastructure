@@ -14,6 +14,7 @@ updates:
     directories:
       - /bootstrap/state
       - /bootstrap/micro-1
+      - /bootstrap/arm-1
       - /stacks/oci
     schedule:
       interval: weekly
