@@ -1,0 +1,5 @@
+# markdownlint-cli2 settings for the CI job "Markdown lint" and local runs:
+#   npx markdownlint-cli2@0.24.2 "**/*.md"
+config:
+  MD013: false # wide tables and layout listings; prose is wrapped by hand
+gitignore: true

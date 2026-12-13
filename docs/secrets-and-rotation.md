@@ -1,0 +1,150 @@
+# Secrets and rotation
+
+No secret is in this repository. Every OpenTofu variable or output that carries a
+secret or an account identifier is `sensitive = true`, because Digger posts plans as
+public pull request comments.
+
+Secrets live in two places:
+
+- the GitHub environment `production`: only what a Digger job needs before it can
+  reach OCI;
+- the Oracle Vault from `bootstrap/state`: everything else.
+
+## GitHub environment `production`
+
+`.github/workflows/digger_workflow.yml` reads 13 entries. Three are real secrets.
+The other ten are identifiers or plain settings, kept in the environment only so
+that they never appear in the public repository or job log.
+
+| Name                         | Kind       | Source                                                    |
+| ---------------------------- | ---------- | --------------------------------------------------------- |
+| `OCI_CLIENT_SECRET`          | secret     | `bootstrap/state` output `oidc_client_secret`             |
+| `STATE_S3_SECRET_ACCESS_KEY` | secret     | `bootstrap/state` output `s3_secret_access_key`           |
+| `STATE_PASSPHRASE`           | secret     | `~/.config/infrastructure/state-passphrase`               |
+| `STATE_S3_ACCESS_KEY_ID`     | identifier | `bootstrap/state` output `s3_access_key_id`               |
+| `OCI_CLIENT_ID`              | identifier | `bootstrap/state` output `oidc_client_id`                 |
+| `STATE_S3_ENDPOINT`          | identifier | `bootstrap/state` output `s3_endpoint`                    |
+| `OCI_DOMAIN_URL`             | identifier | `bootstrap.vars`: `TF_VAR_identity_domain_url`            |
+| `OCI_TENANCY_OCID`           | identifier | `bootstrap.vars`: `TF_VAR_tenancy_ocid`                   |
+| `OCI_REGION`                 | identifier | `bootstrap.vars`: `TF_VAR_region`                         |
+| `STATE_BUCKET`               | identifier | `bootstrap.vars`: `TF_VAR_state_bucket_name`              |
+| `ARM_AVAILABILITY_DOMAIN`    | identifier | `stack-oci.vars`: `TF_VAR_arm_availability_domain`        |
+| `MICRO_AVAILABILITY_DOMAIN`  | identifier | `stack-oci.vars`: `TF_VAR_micro_availability_domain`      |
+| `BUDGET_ALERT_EMAIL`         | identifier | `stack-oci.vars`: `TF_VAR_budget_alert_email`             |
+
+The `.vars` files and the passphrase file live in `~/.config/infrastructure/`, outside
+the repository (see [bootstrap.md](bootstrap.md)). There are no repository-level
+secrets.
+
+Only the state passphrase must be kept in the owner's password manager. It encrypts
+the local `bootstrap/state` state, so nothing else can recover it. Every other value
+can be read again or recreated from `bootstrap/state` with that passphrase.
+
+## Setting the secrets: `bootstrap/state/github-env.sh`
+
+A laptop script, started by the owner. It reads every value from the
+`bootstrap/state` outputs (through `bootstrap/state/run.sh`) and from the files in
+`${INFRA_CONFIG_DIR:-~/.config/infrastructure}`, and sets it with
+`gh secret set <NAME> --env production --repo <owner/repo>`. Values go to `gh` on
+stdin: never as an argument, never printed, never in a temporary file. The passphrase
+is sent without its trailing newline. The script refuses to run unless `gh` is logged
+in as the repository owner.
+
+```sh
+bootstrap/state/github-env.sh push                       # set all 13 entries
+bootstrap/state/github-env.sh rotate-s3 [-auto-approve]  # new S3 key, then push
+bootstrap/state/github-env.sh rotate-oidc                # new OIDC client secret, then push
+```
+
+`bootstrap/state/github-env.test.sh` runs in CI with stubs for `gh` and `run.sh`. It
+checks that the script sets exactly the secrets the workflow reads.
+
+Status: tested with stubs only. `push` has not yet run against the real repository,
+so the `production` environment holds no secrets yet.
+
+## When to rotate
+
+On a suspected leak. There is no fixed schedule.
+
+Every rotation cuts off the old value at once. No pipeline run may be in flight.
+
+### S3 Customer Secret Key
+
+`github-env.sh rotate-s3` runs
+`run.sh apply -replace=oci_identity_domains_customer_secret_key.state_s3`. OpenTofu
+shows the plan and asks for approval unless `-auto-approve` is given. The old key is
+deleted at once, then `push` sets the new key. Not yet performed.
+
+### OIDC client secret
+
+The oci provider (9.16.0) cannot regenerate `client_secret` of
+`oci_identity_domains_app`: the attribute is read-only and there is no regenerate
+resource. Replacing the app would give a new client id as well and change the
+trust's `oauth_clients`.
+
+`github-env.sh rotate-oidc` therefore asks the owner to regenerate the secret in the
+OCI Console (identity domain, Integrated applications, `github-oidc-exchange`, OAuth
+configuration), waits for Enter, runs `run.sh apply -refresh-only` and then `push`.
+The provider documents `client_secret` as returned by default, so the refresh should
+read the new value. Not yet performed: the Console wording and the refresh reading
+the new secret are unverified.
+
+### State passphrase
+
+A described procedure, not yet performed. It follows OpenTofu's key rollover with a
+`fallback` block (OpenTofu 1.13 state encryption docs, "Key and method rollover"):
+OpenTofu tries the fallback when the new method cannot read the state, and always
+writes with the new method.
+
+1. Generate the new passphrase with `openssl rand -base64 32` and store it in the
+   password manager next to the old one.
+2. In a pull request, add a second key provider and method under new names, keep the
+   old ones under their current names (encrypted data refers to them by name), and
+   make the old method the fallback, in `bootstrap/state/versions.tf` and
+   `stacks/oci/versions.tf`:
+
+   ```hcl
+   key_provider "pbkdf2" "next" {
+     passphrase = var.state_passphrase_next
+   }
+   method "aes_gcm" "next" {
+     keys = key_provider.pbkdf2.next
+   }
+   state {
+     method   = method.aes_gcm.next
+     enforced = true
+     fallback {
+       method = method.aes_gcm.main
+     }
+   }
+   ```
+
+   The same goes for the `plan` block. `run.sh` and `stacks/oci/run.sh` must supply
+   both passphrases while the rollover lasts.
+3. From the laptop, run `apply -refresh-only` in `bootstrap/state` and `stacks/oci`.
+   Both states are written again with the new passphrase.
+4. Write the new passphrase to `state-passphrase`, run `github-env.sh push`.
+5. In a second pull request, remove the old key provider, method and fallback. A plan
+   that still reads the state proves the rollover.
+
+## Oracle Vault
+
+Every other secret goes into the Oracle Vault from `bootstrap/state` (applied, still
+empty): a shared vault (`DEFAULT` type) with a software-protected AES-256 master key,
+both free. The plan fails if either changes to a paid type, and the quota
+`no-private-vault` forbids paid Virtual Private Vaults. The CI service user may read
+and manage secrets in this vault only, with this key only.
+
+- Owner-entered secrets (for example OAuth client secrets) are created in the OCI
+  Console and adopted with `tofu import` plus
+  `lifecycle { ignore_changes = [secret_content] }`. Never write their value from
+  OpenTofu.
+- Secrets generated during a run are written by OpenTofu.
+- `micro-1` keeps its own local `secrets.env`.
+
+Every generated secret (webhook secret, bearer token, database passwords, state
+passphrase) is at least 32 random bytes:
+
+```sh
+openssl rand -base64 32
+```

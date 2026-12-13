@@ -71,6 +71,30 @@ jobs:
         run: git ls-files -z '*.sh' | xargs -0 shellcheck
       - name: digger-guard self-test
         run: scripts/digger-guard.test.sh
+      - name: github-env self-test
+        run: bootstrap/state/github-env.test.sh
+
+  markdown:
+    name: Markdown lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: markdownlint
+        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
+        with:
+          globs: "**/*.md"
+      # Offline: only relative links to files in this repository are checked.
+      - name: Relative links resolve
+        run: |
+          status=0
+          while IFS=: read -r file match; do
+            link=${match#](}; link=${link%)}; link=${link%%#*}
+            [[ -z $link || -e "$(dirname "$file")/$link" ]] && continue
+            echo "::error file=$file::broken link: $link"; status=1
+          done < <(git ls-files -z '*.md' | xargs -0 grep -oHE '\]\([^):]+\)')
+          exit "$status"
 
   workflows:
     name: Workflow lint

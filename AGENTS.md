@@ -1,6 +1,8 @@
 # Working rules for coding agents
 
-This repository is public. Read `README.md` first for the architecture and status.
+This repository is public. Read `README.md` first for the architecture, status and
+layout.
+The rules below always apply. Read the files under "Details" before working on their topic.
 
 ## GitHub account
 
@@ -46,10 +48,8 @@ The project must never cost money.
 
 - Every infrastructure change goes through a pull request: Digger plans it and the
   owner approves the `production` environment run before apply.
-- `bootstrap/` is applied from the owner's laptop only, never by the pipeline.
-- The one-time `tofu import` into `stacks/oci` also runs from the owner's laptop,
-  through `stacks/oci/run.sh` (see README). Agents cannot run it: it needs the
-  state passphrase.
+- `bootstrap/` and the one-time import into `stacks/oci` run from the owner's laptop
+  only, never by the pipeline. Agents cannot run them: they need the state passphrase.
 - A plan that replaces or destroys either VM is a stop: report it, do not apply.
 - Never open port 6443 or any other inbound port on your own; ingress goes through
   Cloudflare tunnels. Show the owner any security list or firewall change first.
@@ -62,36 +62,15 @@ The project must never cost money.
 
 ## Documentation
 
-Keep `README.md` and its Mermaid diagram up to date whenever the architecture
-changes, in the same pull request as the change. Mark what is planned versus built;
-never describe something as working before it has run.
+- Keep `README.md` and its Mermaid diagram up to date whenever the architecture
+  changes, in the same pull request as the change. Mark what is planned versus
+  built; never describe something as working before it has run.
+- Details belong in `docs/<topic>.md`, linked from this file in one line. Markdown
+  must pass `markdownlint-cli2` (CI job `Markdown lint`).
 
-## Layout
+## Details
 
-```
-stacks/oci/        pipeline: VMs, network, quotas, budget (milestone 1)
-stacks/k3s/        planned: k3s on arm-1
-stacks/platform/   planned: cert-manager, CloudNativePG, Barman plugin, cloudflared
-stacks/authentik/  planned: database, backups, authentik
-stacks/identity/   planned: authentik sources, groups, apps, bindings
-bootstrap/state/   laptop: state bucket, S3 key user, OIDC trust, Vault secret store
-bootstrap/micro-1/ laptop + VM: tunnel, DNS, Digger backend
-scripts/           guard and OCI login used by the Digger workflow
-```
-
-## Planning and applying through Digger
-
-1. Open a pull request that changes a stack. Digger comments `digger plan` output.
-2. Read the plan: no replacement or destruction of the VMs, no identifiers in clear.
-3. Comment `digger apply`; the owner approves the `production` environment run.
-4. Merge after a successful apply.
-
-Secrets: only the OIDC client id and secret, the S3 key and the state passphrase
-live in the GitHub `production` environment. Everything else goes into the Oracle
-Vault from `bootstrap/state`. Owner-entered secrets are created in the OCI Console
-and adopted with `tofu import` plus `lifecycle { ignore_changes = [secret_content] }`;
-never write their value from OpenTofu.
-
-Rotation of long-lived secrets (S3 Customer Secret Key, OIDC client secret, state
-passphrase): create the new value, update the `production` environment secret, run a
-plan, then revoke the old value.
+- [Pipeline](docs/pipeline.md): Digger flow, guards, what is untested; workflows, `scripts/`.
+- [Bootstrap](docs/bootstrap.md): laptop-only steps, `run.sh`, import; `bootstrap/`.
+- [Secrets and rotation](docs/secrets-and-rotation.md): pipeline secrets, `github-env.sh`.
+- [Repository hardening](docs/repository-hardening.md): GitHub settings and known gaps.
