@@ -25,7 +25,7 @@ The rules below always apply. Read the files under "Details" before working on t
 - Every OpenTofu variable or output that carries an identifier or secret is
   `sensitive = true`: Digger posts plan output as public pull request comments.
   Known exception: the provider-computed `id` (OCID) of each resource that a plan
-  changes appears in the plan comment. `-concise` keeps refresh lines out of the log.
+  changes appears in the plan comment. `-concise` on plan and apply keeps refresh lines out of the log.
 - Every generated secret is at least 32 random bytes (`openssl rand -base64 32`).
 - Never read secrets on the workstation: `~/.oci/config`, key files, `.env` files,
   kubeconfigs, tokens.
