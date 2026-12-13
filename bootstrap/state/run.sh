@@ -5,7 +5,7 @@
 #   $INFRA_CONFIG_DIR/bootstrap.vars     exports TF_VAR_tenancy_ocid, TF_VAR_region,
 #                                        TF_VAR_identity_domain_url, TF_VAR_github_repository,
 #                                        TF_VAR_github_oidc_subject_prefix,
-#                                        TF_VAR_state_bucket_name
+#                                        TF_VAR_state_bucket_name, TF_VAR_alarm_email
 #   $INFRA_CONFIG_DIR/state-passphrase   openssl rand -base64 32, mode 600, backed up
 #
 # Usage: bootstrap/state/run.sh plan

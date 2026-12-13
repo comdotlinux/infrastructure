@@ -1,7 +1,8 @@
 # Run once from the owner's laptop: the Cloudflare tunnel through which GitHub-hosted
 # runners reach arm-1 (SSH now, the k3s API later), the DNS records for it, and the
 # Cloudflare Access application that lets only one service token through. No inbound
-# port on arm-1 is opened; cloudflared connects outbound.
+# port on arm-1 is opened; cloudflared connects outbound. In authentik.tf: the public
+# tunnel of authentik, which cloudflared inside the cluster runs.
 #
 # Credentials: CLOUDFLARE_API_TOKEN in the environment (Account: Cloudflare Tunnel
 # Edit, Access: Apps and Policies Edit, Access: Service Tokens Edit; Zone: DNS Edit).
@@ -62,6 +63,12 @@ variable "ssh_hostname" {
 
 variable "kube_hostname" {
   description = "Public hostname for the k3s API of arm-1 through the tunnel, for example kube-arm.example.org."
+  type        = string
+  sensitive   = true
+}
+
+variable "auth_hostname" {
+  description = "Public hostname of authentik, for example auth.example.org. Same zone; no Access application in front of it."
   type        = string
   sensitive   = true
 }

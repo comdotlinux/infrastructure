@@ -4,14 +4,17 @@
 # passed as an argument: the tunnel token and the public key go to the VM on stdin.
 # The owner's account on the VM needs sudo without a password (sudo -n).
 #
-#   $INFRA_CONFIG_DIR/arm-1.vars             exports ARM1_SSH (user@host of arm-1) and
-#                                            optionally ARM1_CI_USER (default ubuntu)
+#   $INFRA_CONFIG_DIR/arm-1.vars             exports ARM1_SSH (user@host of arm-1),
+#                                            TF_VAR_auth_hostname and optionally
+#                                            ARM1_CI_USER (default ubuntu)
 #   $INFRA_CONFIG_DIR/arm-1-ci-ed25519.pub   CI public key, from github-env.sh rotate-key
 #
 # Usage: bootstrap/arm-1/vm-env.sh cloudflared     install or update the tunnel service
 #        bootstrap/arm-1/vm-env.sh ci-user         add (or replace) the CI key line
 #        bootstrap/arm-1/vm-env.sh remove-ci-key   kill switch: remove the CI key line
-#        bootstrap/arm-1/vm-env.sh status          service, CI key, sshd user limits
+#        bootstrap/arm-1/vm-env.sh authentik-secrets  namespace authentik and its Secrets
+#        bootstrap/arm-1/vm-env.sh status          service, CI key, sshd user limits,
+#                                                  names of the authentik Secrets
 #
 # CI user: with ubuntu (the default) ci-user only adds one key line to its
 # authorized_keys. Any other name gets its own user with sudo without a password; sshd
@@ -25,6 +28,7 @@ die() { echo "vm-env.sh: $*" >&2; exit 1; }
 conf="${INFRA_CONFIG_DIR:-$HOME/.config/infrastructure}"
 here="$(cd "$(dirname "$0")" && pwd)"
 run="${ARM1_RUN_SH:-$here/run.sh}" # the test points this at a stub
+state_run="${STATE_RUN_SH:-$here/../state/run.sh}"
 
 # cloudflared release binary, pinned by version and SHA-256 (from the GitHub release
 # notes). Same version as the micro-1 image.
@@ -185,6 +189,96 @@ else
 fi'
     remote "$script" "$ci_user" "$marker"
     ;;
+  authentik-secrets)
+    # Namespace authentik and the Secrets that stacks/authentik references by name. The
+    # values go to the VM on stdin, one per line, and from there to kubectl as base64 in
+    # a manifest on stdin: never in an argument list, a file or the output.
+    #   cloudflared-authentik  token: tunnel token (bootstrap/arm-1), replaced each run
+    #   backup-s3              ACCESS_KEY_ID, ACCESS_SECRET_KEY, ENDPOINT_URL, REGION
+    #                          (bootstrap/state), replaced each run
+    #   authentik-env          AUTHENTIK_WEB__BASE_URL, replaced each run
+    #   authentik-secret-key   AUTHENTIK_SECRET_KEY, made once on the VM (openssl rand 60)
+    #                          and then kept: a new one logs everybody out and breaks
+    #                          existing signed data
+    #   authentik-bootstrap    AUTHENTIK_BOOTSTRAP_PASSWORD_HASH, made once from a password
+    #                          typed here; authentik reads it on its first start only
+    # shellcheck disable=SC2016 # expanded by the remote shell
+    probe='k3s kubectl -n authentik get secret authentik-bootstrap >/dev/null 2>&1 && echo present || echo absent'
+    password=
+    if [[ $(remote "$probe" </dev/null) == absent ]]; then
+      IFS= read -rs -p "Password for akadmin (not shown): " password
+      echo >&2
+      IFS= read -rs -p "Again: " again
+      echo >&2
+      [[ -n $password ]] || die "empty password"
+      [[ $password == "$again" ]] || die "the passwords differ"
+      unset again
+    fi
+    [[ ${TF_VAR_auth_hostname:-} =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] ||
+      die "TF_VAR_auth_hostname in arm-1.vars is not a hostname"
+    # shellcheck disable=SC2016 # expanded by the remote shell
+    script='k="k3s kubectl"
+for v in token base_url key_id access_secret endpoint region; do
+  IFS= read -r "$v" || true
+  [[ -n ${!v} ]] || { echo "no $v on stdin" >&2; exit 1; }
+done
+IFS= read -r password || true
+[[ $base_url =~ ^https://[a-z0-9.-]+$ ]] || { echo "base URL is not https://<hostname>" >&2; exit 1; }
+[[ $endpoint =~ ^https://[a-z0-9.-]+$ ]] || { echo "endpoint is not https://<hostname>" >&2; exit 1; }
+b64() { printf "%s" "$1" | base64 -w0; }
+# secret <name> <apply|create> [<key> <value>]...: a manifest on stdin, values as base64.
+secret() {
+  local name=$1 verb=$2
+  shift 2
+  {
+    printf "apiVersion: v1\nkind: Secret\nmetadata:\n  name: %s\n  namespace: authentik\ntype: Opaque\ndata:\n" "$name"
+    while (($#)); do printf "  %s: %s\n" "$1" "$(b64 "$2")"; shift 2; done
+  } | if [[ $verb == apply ]]; then
+    $k apply --server-side --field-manager=vm-env -f - >/dev/null
+  else
+    $k create -f - >/dev/null
+  fi
+  echo "Secret $name: $verb"
+}
+$k get namespace authentik >/dev/null 2>&1 || $k create namespace authentik >/dev/null
+echo "namespace authentik: present"
+secret cloudflared-authentik apply token "$token"
+secret backup-s3 apply ACCESS_KEY_ID "$key_id" ACCESS_SECRET_KEY "$access_secret" ENDPOINT_URL "$endpoint" REGION "$region"
+secret authentik-env apply AUTHENTIK_WEB__BASE_URL "$base_url"
+if $k -n authentik get secret authentik-secret-key >/dev/null 2>&1; then
+  echo "Secret authentik-secret-key: kept"
+else
+  secret authentik-secret-key create AUTHENTIK_SECRET_KEY "$(openssl rand 60 | base64 -w0)"
+fi
+if $k -n authentik get secret authentik-bootstrap >/dev/null 2>&1; then
+  echo "Secret authentik-bootstrap: kept"
+elif [[ -n $password ]]; then
+  # Django 5.2 (authentik 2026.11) default: pbkdf2_sha256, 1000000 iterations, a salt of
+  # 22 characters from [A-Za-z0-9]. The password reaches python3 on stdin.
+  hash=$(printf "%s" "$password" | python3 -c "import base64, hashlib, secrets, string, sys
+pw = sys.stdin.buffer.read()
+salt = \"\".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(22))
+digest = base64.b64encode(hashlib.pbkdf2_hmac(\"sha256\", pw, salt.encode(), 1000000)).decode()
+print(\"pbkdf2_sha256\$1000000\$\" + salt + \"\$\" + digest)")
+  secret authentik-bootstrap create AUTHENTIK_BOOTSTRAP_PASSWORD_HASH "$hash"
+else
+  echo "no password on stdin for authentik-bootstrap" >&2
+  exit 1
+fi
+if $k -n authentik get deployment cloudflared >/dev/null 2>&1; then
+  $k -n authentik rollout restart deployment cloudflared >/dev/null
+  echo "deployment cloudflared: restarted"
+fi'
+    {
+      "$run" output -raw authentik_tunnel_token
+      printf '\nhttps://%s\n' "$TF_VAR_auth_hostname"
+      for o in backup_s3_access_key_id backup_s3_secret_access_key backup_s3_endpoint backup_s3_region; do
+        "$state_run" output -raw "$o"
+        echo
+      done
+      printf '%s\n' "$password"
+    } | remote "$script"
+    ;;
   status)
     # Unit names and counts only: another cloudflared may carry a token on its command line.
     # shellcheck disable=SC2016 # expanded by the remote shell
@@ -205,8 +299,9 @@ if home=$(getent passwd "$user" | cut -d: -f6); then
 else
   echo "$user: absent"
 fi
-echo "sshd user limits:"; sshd -T 2>/dev/null | grep -iE "^(allowusers|allowgroups|denyusers|denygroups) " || echo "  none"'
+echo "sshd user limits:"; sshd -T 2>/dev/null | grep -iE "^(allowusers|allowgroups|denyusers|denygroups) " || echo "  none"
+echo "Secrets in namespace authentik (names only):"; k3s kubectl -n authentik get secrets -o name 2>/dev/null || echo "  none"'
     remote "$script" "$ci_user" "$marker"
     ;;
-  *) die "usage: $0 cloudflared | ci-user | remove-ci-key | status" ;;
+  *) die "usage: $0 cloudflared | ci-user | remove-ci-key | authentik-secrets | status" ;;
 esac

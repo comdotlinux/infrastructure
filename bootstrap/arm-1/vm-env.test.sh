@@ -31,6 +31,45 @@ EOF
 cat >"$tmp/run.sh" <<'EOF'
 #!/usr/bin/env bash
 [[ "$*" == "output -raw tunnel_token" ]] && printf '%s' "$FAKE_TOKEN"
+[[ "$*" == "output -raw authentik_tunnel_token" ]] && printf '%s' "$FAKE_AK_TOKEN"
+exit 0
+EOF
+# bootstrap/state/run.sh: the backup bucket's S3 values.
+cat >"$tmp/state-run.sh" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  "output -raw backup_s3_access_key_id") printf '%s' fake-access-key-id ;;
+  "output -raw backup_s3_secret_access_key") printf '%s' "$FAKE_S3_SECRET" ;;
+  "output -raw backup_s3_endpoint") printf '%s' https://ns.compat.objectstorage.region-1.example.org ;;
+  "output -raw backup_s3_region") printf '%s' region-1 ;;
+  *) exit 1 ;;
+esac
+EOF
+# k3s kubectl against a directory: $FAKE_ROOT/k8s/<kind>/<name> holds each object.
+cat >"$tmp/bin/k3s" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$LOG/k3s.args"
+[[ $1 == kubectl ]] || exit 1
+shift
+db=$FAKE_ROOT/k8s
+mkdir -p "$db/secret" "$db/deployment"
+[[ $1 == -n ]] && { [[ $2 == authentik ]] || exit 1; shift 2; }
+manifest_name() { sed -n 's/^  name: //p' "$1" | head -n 1; }
+case "$*" in
+  "get namespace authentik") [[ -e $db/namespace ]] ;;
+  "create namespace authentik") [[ ! -e $db/namespace ]] && : >"$db/namespace" ;;
+  "get secret "*) [[ -e $db/secret/$3 ]] ;;
+  "get deployment cloudflared") [[ -e $db/deployment/cloudflared ]] ;;
+  "rollout restart deployment cloudflared") : ;;
+  "get secrets -o name") [[ -e $db/namespace ]] && ls "$db/secret" | sed 's|^|secret/|' ;;
+  "apply --server-side --field-manager=vm-env -f -")
+    cat >"$db/in" && mv "$db/in" "$db/secret/$(manifest_name "$db/in")" ;;
+  "create -f -")
+    cat >"$db/in"
+    [[ ! -e $db/secret/$(manifest_name "$db/in") ]] || { echo "AlreadyExists" >&2; exit 1; }
+    mv "$db/in" "$db/secret/$(manifest_name "$db/in")" ;;
+  *) echo "k3s stub: unexpected kubectl $*" >&2; exit 1 ;;
+esac
 EOF
 # The download and the checksum: only FAKE_BINARY with the pinned sum passes.
 cat >"$tmp/bin/curl" <<'EOF'
@@ -89,8 +128,9 @@ if [[ \${FAKE_GREP:-} && \$1 == -v && \${*: -1} == */authorized_keys ]]; then
 fi
 exec "$real_grep" "\$@"
 EOF
-chmod +x "$tmp/bin/"* "$tmp/run.sh"
-printf 'export ARM1_SSH=user@vm.example.org\n' >"$tmp/conf/arm-1.vars"
+chmod +x "$tmp/bin/"* "$tmp/run.sh" "$tmp/state-run.sh"
+vars='export ARM1_SSH=user@vm.example.org TF_VAR_auth_hostname=auth.example.org'
+printf '%s\n' "$vars" >"$tmp/conf/arm-1.vars"
 # The CI public key, as github-env.sh rotate-key leaves it in the config directory.
 ssh-keygen -q -t ed25519 -N '' -C arm-1-ci -f "$tmp/key"
 cp "$tmp/key.pub" "$tmp/conf/arm-1-ci-ed25519.pub"
@@ -102,6 +142,8 @@ owner_keys=$'ssh-ed25519 AAAAowner1 owner@laptop\n# comment line\nsk-ssh-ed25519
 
 export PATH="$tmp/bin:$PATH" INFRA_CONFIG_DIR="$tmp/conf" LOG="$log" ARM1_RUN_SH="$tmp/run.sh"
 export PINNED="$pinned" FAKE_TOKEN="$token" FAKE_DOWNLOAD=fake-cloudflared-binary FAKE_SSHD_T=''
+export STATE_RUN_SH="$tmp/state-run.sh" FAKE_AK_TOKEN=fake-authentik-tunnel-token-0123456789
+export FAKE_S3_SECRET=fake-s3-secret-0123456789
 failures=0
 fail() { echo "FAIL $*"; failures=$((failures + 1)); }
 ok() { echo "ok   $*"; }
@@ -210,7 +252,7 @@ check 1 "ci-user, ubuntu missing" ci-user
 
 # A separate CI user: created, with sudo without a password.
 reset
-printf 'export ARM1_SSH=user@vm.example.org ARM1_CI_USER=ci-deploy\n' >"$tmp/conf/arm-1.vars"
+printf '%s ARM1_CI_USER=ci-deploy\n' "$vars" >"$tmp/conf/arm-1.vars"
 check 0 "ci-user, ci-deploy" ci-user
 ak="$root/home/ci-deploy/.ssh/authorized_keys"
 [[ $(<"$ak") == "$ci_line" ]] || fail "ci-deploy authorized_keys: $(cat "$ak")"
@@ -227,13 +269,76 @@ FAKE_SSHD_T=$'allowusers ubuntu ci-deploy@127.0.0.1 ci-deploy@::1\n' check 0 "ci
 grep -q WARNING "$tmp/out" && fail "warning although AllowUsers names ci-deploy"
 check 0 "remove-ci-key, ci-deploy" remove-ci-key
 [[ ! -s $ak ]] || fail "CI key still installed"
-printf 'export ARM1_SSH=user@vm.example.org\n' >"$tmp/conf/arm-1.vars"
+printf '%s\n' "$vars" >"$tmp/conf/arm-1.vars"
 
 reset
 mv "$tmp/conf/arm-1-ci-ed25519.pub" "$tmp/pub.moved"
 check 1 "ci-user without a public key" ci-user
 mv "$tmp/pub.moved" "$tmp/conf/arm-1-ci-ed25519.pub"
 grep -q 'PRIVATE KEY' "$log"/*.args "$tmp/out" 2>/dev/null && fail "a private key appeared"
+
+# authentik-secrets: the Secrets of namespace authentik, from stdin values only.
+password='correct horse battery staple'
+printf '%s\n%s\n' "$password" "$password" >"$tmp/pw"
+# value <secret> <key>: the decoded value in the fake cluster.
+value() { sed -n "s/^  $2: //p" "$root/k8s/secret/$1" | base64 -d; }
+no_secret_value() { # name: no secret value in an argument list or the output
+  local v
+  for v in "$FAKE_AK_TOKEN" "$FAKE_S3_SECRET" "$password" "$(value authentik-secret-key AUTHENTIK_SECRET_KEY)" \
+    "$(value authentik-bootstrap AUTHENTIK_BOOTSTRAP_PASSWORD_HASH)"; do
+    [[ -n $v ]] || continue
+    grep -qF -- "$v" "$log"/*.args && fail "$1: a secret value appeared in an argument list"
+    grep -qF -- "$v" "$tmp/out" && fail "$1: a secret value was printed"
+  done
+  return 0
+}
+reset
+check 0 "authentik-secrets" authentik-secrets <"$tmp/pw"
+[[ -e $root/k8s/namespace ]] || fail "namespace authentik not created"
+[[ $(value cloudflared-authentik token) == "$FAKE_AK_TOKEN" ]] || fail "tunnel token Secret wrong"
+[[ $(value backup-s3 ACCESS_KEY_ID) == fake-access-key-id && $(value backup-s3 ACCESS_SECRET_KEY) == "$FAKE_S3_SECRET" ]] ||
+  fail "backup-s3 keys wrong"
+[[ $(value backup-s3 ENDPOINT_URL) == https://ns.compat.objectstorage.region-1.example.org && $(value backup-s3 REGION) == region-1 ]] ||
+  fail "backup-s3 endpoint or region wrong"
+[[ $(value authentik-env AUTHENTIK_WEB__BASE_URL) == https://auth.example.org ]] || fail "base URL wrong"
+[[ $(value authentik-secret-key AUTHENTIK_SECRET_KEY | base64 -d | wc -c) == 60 ]] || fail "secret key is not 60 random bytes"
+hash=$(value authentik-bootstrap AUTHENTIK_BOOTSTRAP_PASSWORD_HASH)
+# The hash Django's PBKDF2PasswordHasher would accept for this password.
+printf '%s' "$password" | python3 -c 'import base64, hashlib, re, sys
+algo, it, salt, digest = sys.argv[1].split("$")
+assert algo == "pbkdf2_sha256" and it == "1000000" and re.fullmatch("[A-Za-z0-9]{22}", salt), sys.argv[1][:30]
+pw = sys.stdin.buffer.read()
+assert base64.b64decode(digest) == hashlib.pbkdf2_hmac("sha256", pw, salt.encode(), 1000000)' "$hash" ||
+  fail "password hash is not pbkdf2_sha256 with 1000000 iterations of this password"
+grep -q 'apply --server-side' "$log/k3s.args" || fail "kubectl apply is not server-side (it would copy values into an annotation)"
+grep -q -- '--from-literal' "$log/k3s.args" && fail "kubectl got a value on its command line"
+no_secret_value "authentik-secrets"
+
+secret_key=$(value authentik-secret-key AUTHENTIK_SECRET_KEY)
+FAKE_AK_TOKEN=fake-authentik-tunnel-token-rotated check 0 "authentik-secrets again, no password asked" authentik-secrets </dev/null
+[[ $(value cloudflared-authentik token) == fake-authentik-tunnel-token-rotated ]] || fail "tunnel token not replaced"
+[[ $(value authentik-secret-key AUTHENTIK_SECRET_KEY) == "$secret_key" ]] || fail "secret key replaced on a second run"
+[[ $(value authentik-bootstrap AUTHENTIK_BOOTSTRAP_PASSWORD_HASH) == "$hash" ]] || fail "password hash replaced"
+grep -q 'rollout restart' "$log/k3s.args" && fail "restarted a cloudflared deployment that does not exist"
+: >"$root/k8s/deployment/cloudflared"
+check 0 "authentik-secrets with cloudflared deployed" authentik-secrets </dev/null
+grep -qx 'kubectl -n authentik rollout restart deployment cloudflared' "$log/k3s.args" || fail "cloudflared not restarted"
+check 0 "status, authentik Secrets" status
+grep -qx 'secret/authentik-env' "$tmp/out" || fail "status: Secret names missing"
+no_secret_value "status"
+
+reset
+printf 'one\ntwo\n' >"$tmp/pw-differ"
+check 1 "authentik-secrets, passwords differ" authentik-secrets <"$tmp/pw-differ"
+[[ ! -e $root/k8s/namespace ]] || fail "namespace created although the passwords differ"
+check 1 "authentik-secrets, empty password" authentik-secrets </dev/null
+FAKE_AK_TOKEN='' check 1 "authentik-secrets, no tunnel token" authentik-secrets <"$tmp/pw"
+[[ ! -e $root/k8s/namespace ]] || fail "namespace created without a tunnel token"
+FAKE_S3_SECRET='' check 1 "authentik-secrets, no S3 secret" authentik-secrets <"$tmp/pw"
+[[ -z $(ls "$root/k8s/secret" 2>/dev/null) ]] || fail "a Secret written without the S3 secret"
+printf 'export ARM1_SSH=user@vm.example.org TF_VAR_auth_hostname=-bad\n' >"$tmp/conf/arm-1.vars"
+check 1 "authentik-secrets, bad hostname" authentik-secrets <"$tmp/pw"
+printf '%s\n' "$vars" >"$tmp/conf/arm-1.vars"
 
 check 1 "unknown subcommand" install
 

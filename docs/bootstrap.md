@@ -9,16 +9,16 @@ Agents cannot run these steps: they need the state passphrase.
 Outside the repository; `INFRA_CONFIG_DIR` overrides the directory. Names and
 purpose only:
 
-| File                   | Purpose                                                                  |
-| ---------------------- | ------------------------------------------------------------------------ |
-| `bootstrap.vars`       | exports tenancy, region, identity domain URL, repository and bucket name |
-| `state-passphrase`     | state encryption passphrase, mode 600, also in the password manager      |
-| `stack-oci.vars`       | exports the availability domains and the budget alert email              |
-| `import-stack-oci.sh`  | one-time `tofu import` of the existing resources, with their OCIDs       |
-| `micro-1.vars`         | exports the Cloudflare account id, zone id, hostname and `MICRO1_SSH`    |
-| `cloudflare-token`     | Cloudflare API token (permissions below), mode 600                       |
-| `arm-1.vars`           | exports Cloudflare account id, zone id, team name, two hostnames, SSH    |
-| `arm-1-ci-ed25519.pub` | CI public key for arm-1; the private key is never kept on the laptop     |
+| File                   | Purpose                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------- |
+| `bootstrap.vars`       | exports tenancy, region, identity domain URL, repository, bucket name and alarm email |
+| `state-passphrase`     | state encryption passphrase, mode 600, also in the password manager                   |
+| `stack-oci.vars`       | exports the availability domains and the budget alert email                           |
+| `import-stack-oci.sh`  | one-time `tofu import` of the existing resources, with their OCIDs                    |
+| `micro-1.vars`         | exports the Cloudflare account id, zone id, hostname and `MICRO1_SSH`                 |
+| `cloudflare-token`     | Cloudflare API token (permissions below), mode 600                                    |
+| `arm-1.vars`           | exports Cloudflare account id, zone id, team name, three hostnames, SSH               |
+| `arm-1-ci-ed25519.pub` | CI public key for arm-1; the private key is never kept on the laptop                  |
 
 The Cloudflare API token needs, for `bootstrap/micro-1`: Account, Cloudflare Tunnel,
 Edit; Zone, DNS, Edit. `bootstrap/arm-1` needs in addition: Account, Access: Apps and
@@ -72,6 +72,44 @@ Lessons from the apply, kept as comments in `bootstrap/state/main.tf`:
   stable.
 - A default read of the trust omits `impersonation_service_users`;
   `attribute_sets = ["all"]` keeps it from planning as a change.
+
+### Backups for authentik (`backup.tf`)
+
+Written, tested with `tofu validate` only; not yet applied. For the database of
+`stacks/authentik` (planned), all on the laptop because the CI
+user has no Object Storage or IAM rights:
+
+- the bucket `authentik-backups`: Standard tier, no public access, versioning off,
+  in the root compartment;
+- a lifecycle rule that deletes objects older than 14 days, and the policy Oracle
+  requires for it (`Allow service objectstorage-<region> to manage object-family`,
+  with the individual permissions of Oracle's "Using Object Lifecycle Management",
+  limited to this bucket by `target.bucket.name`);
+- the user `authentik-backup-s3`, built like `tofu-state-s3`, its Customer Secret
+  Key, and a policy that lets it list, read, write and delete objects in this bucket
+  only;
+- the Notifications topic `authentik-backups` with an email subscription to
+  `TF_VAR_alarm_email` (sensitive, only in `bootstrap.vars`), and two Monitoring
+  alarms on it:
+  - **no writes for 1 hour**: `PutRequests[1h]{resourceDisplayName =
+    "authentik-backups"}.groupBy(resourceDisplayName).absent(72h)`. WAL archiving
+    has stopped. It fires when the metric has no data point for a whole hour, repeats
+    every 12 hours and resets after the absence detection period of 72 hours, the
+    maximum (Oracle Monitoring, "Customizing the Absence Detection Period").
+  - **bucket above 8 GiB**: `StoredBytes[1h]{...}.max() > 8589934592`. StoredBytes
+    is emitted every hour (Oracle, "Object Storage Metrics"); a one-hour window always
+    holds the latest value, so the alarm does not flap. The quota is 10 GiB.
+
+Cost: Object Storage stays inside the 10 GiB quota of `always-free-cap-services`.
+Oracle's Always Free resources page lists 500 million Monitoring ingestion and 1
+billion retrieval data points and 1000 email notifications a month.
+
+Not yet tested: that Oracle accepts the lifecycle policy with the bucket condition on
+the service permission (if not, the apply of the lifecycle rule fails with a
+permissions error); that `PutRequests` carries the bucket's `resourceDisplayName`
+dimension as the query expects; that the absence alarm fires and resets as
+described. Oracle emits bucket metrics only once the bucket holds an object, so
+neither alarm can fire before the first backup.
 
 ## Importing `stacks/oci`
 
@@ -130,15 +168,26 @@ tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.
   [secrets-and-rotation.md](secrets-and-rotation.md#arm-1-ci-access).
 - `scripts/arm1-ssh.sh`: opens SSH through the tunnel; `stacks/k3s` runs it in the
   Digger job ([k3s.md](k3s.md)).
-- `scripts/arm1-kube.sh`: opens the k3s API through the tunnel for a Digger job; not
-  yet run ([k3s.md](k3s.md#kubeconfig-for-later-stacks)).
+- `scripts/arm1-kube.sh`: opens the k3s API through the tunnel for a Digger job; ran
+  for the `stacks/platform` plan and apply
+  ([k3s.md](k3s.md#kubeconfig-for-later-stacks)).
+- `authentik.tf` (laptop; written, not yet applied): a third tunnel, `authentik`, for
+  authentik's public login page, with one route, the authentik hostname to
+  `http://authentik-server.authentik.svc.cluster.local:80`, and a 404 for everything
+  else; its DNS record. No Access application: the page is public and authentik
+  authenticates. cloudflared for this tunnel runs inside the cluster
+  (`stacks/authentik`), so its token never reaches arm-1's disk outside Kubernetes.
+- `vm-env.sh authentik-secrets` (laptop; written, tested with stubs, not yet run):
+  creates the namespace `authentik` and its Secrets. See
+  [Secrets for authentik](#secrets-for-authentik).
 
 `arm-1.vars` exports `TF_VAR_cloudflare_account_id`, `TF_VAR_cloudflare_zone_id`,
 `TF_VAR_team_name` (the Zero Trust team name), `TF_VAR_ssh_hostname`,
-`TF_VAR_kube_hostname`, `ARM1_SSH` (the owner's `user@host` for arm-1) and optionally
-`ARM1_CI_USER` (default `ubuntu`).
+`TF_VAR_kube_hostname`, `TF_VAR_auth_hostname` (authentik, in the same zone),
+`ARM1_SSH` (the owner's `user@host` for arm-1) and optionally `ARM1_CI_USER`
+(default `ubuntu`).
 
-Both hostnames must be in a zone with Bot Fight Mode off: `cloudflared access` on a
+The SSH and Kubernetes API hostnames must be in a zone with Bot Fight Mode off: `cloudflared access` on a
 GitHub runner meets the same 403 as the Digger CLI
 ([pipeline.md](pipeline.md#guards-in-order), end of the section).
 
@@ -222,3 +271,54 @@ session. Compare it with the VM console (`sudo ssh-keygen -lf
 binary is missing and rewrites the token and unit; `ci-user` replaces the marked line.
 `remove-ci-key` is a kill switch; see
 [secrets-and-rotation.md](secrets-and-rotation.md#arm-1-ci-access).
+
+### Secrets for authentik
+
+`vm-env.sh authentik-secrets` runs on the laptop and talks to arm-1 over the owner's
+SSH session, like the other subcommands. Values go to the VM on stdin and from there
+to `k3s kubectl` as base64 inside a manifest on stdin: never in an argument list, a
+file or the output. `kubectl apply` runs server-side, so no
+`last-applied-configuration` annotation copies the values. The namespace `authentik`
+is created here, before any Secret; `stacks/authentik` uses it and never creates it.
+
+| Secret                  | Keys                                                             | On each run |
+| ----------------------- | ---------------------------------------------------------------- | ----------- |
+| `cloudflared-authentik` | `token`: `bootstrap/arm-1` output `authentik_tunnel_token`       | replaced    |
+| `backup-s3`             | `ACCESS_KEY_ID`, `ACCESS_SECRET_KEY`, `ENDPOINT_URL`, `REGION`   | replaced    |
+| `authentik-env`         | `AUTHENTIK_WEB__BASE_URL`: `https://` and `TF_VAR_auth_hostname` | replaced    |
+| `authentik-secret-key`  | `AUTHENTIK_SECRET_KEY`: `openssl rand 60`, made on arm-1         | kept        |
+| `authentik-bootstrap`   | `AUTHENTIK_BOOTSTRAP_PASSWORD_HASH`                              | kept        |
+
+`backup-s3` comes from the `bootstrap/state` outputs `backup_s3_*`.
+
+The akadmin password: while `authentik-bootstrap` does not exist, the script asks for
+it twice at a prompt that does not echo. The password goes over SSH on stdin to
+`python3` on arm-1, which writes the hash in Django's format: `pbkdf2_sha256`, 1 000
+000 iterations, a 22-character salt from `[A-Za-z0-9]`. These are the defaults of
+Django 5.2, which authentik 2026.11 uses; authentik refuses a bootstrap hash with
+other parameters ("Password hashes", authentik docs). Neither the password nor the
+hash is written to a file on either machine or passed as an argument. authentik reads
+the hash on its first start only, and once akadmin has a usable password its
+initial-setup flow refuses everyone (policy `default-oobe-password-usable` in
+`blueprints/default/flow-oobe.yaml`).
+
+If the Deployment `cloudflared` exists, the script restarts it so that a new tunnel
+token takes effect.
+
+### Steps for authentik, in order
+
+From the repository root on the laptop. First add `TF_VAR_alarm_email` to
+`bootstrap.vars` and `TF_VAR_auth_hostname` to `arm-1.vars`.
+
+```sh
+bootstrap/state/run.sh plan -out=authentik.tfplan   # expected: 10 to add, 0 to change, 0 to destroy
+bootstrap/state/run.sh apply authentik.tfplan
+# confirm the subscription in the email from Oracle Notifications
+bootstrap/arm-1/run.sh plan -out=authentik.tfplan   # expected: 3 to add, 0 to change, 0 to destroy
+bootstrap/arm-1/run.sh apply authentik.tfplan
+bootstrap/arm-1/vm-env.sh authentik-secrets         # asks for the akadmin password twice
+bootstrap/arm-1/vm-env.sh status                    # lists the five Secret names
+```
+
+Plan files are encrypted and gitignored (`*.tfplan`). Any "destroy" or "must be
+replaced" in either plan is a stop. Not yet run.

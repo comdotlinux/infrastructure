@@ -21,6 +21,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | `bootstrap/state/github-env.sh`: sets and rotates the pipeline secrets         | `push` run: `production` holds 13 secrets. `rotate-*` not yet run                                                                                |
 | `bootstrap/micro-1`: tunnel, DNS, Digger backend on Docker Compose             | applied; backend receives webhooks through the tunnel                                                                                            |
 | `bootstrap/arm-1`: CI tunnel to arm-1 (SSH, k3s API), Access service token     | applied from the laptop; SSH through the tunnel used from the laptop and a GitHub runner                                                         |
+| authentik bootstrap: backup bucket, S3 key, alarms, tunnel, Secrets            | written, tested offline (`tofu validate`, `vm-env.sh` self-test); not yet applied                                                                |
 | `stacks/oci`: existing VMs, network, quotas, budget                            | imported from the laptop; planned and applied through the pipeline, no changes                                                                   |
 | `stacks/k3s`: k3s on arm-1 over the CI tunnel, firewall rules for pods         | planned and applied through the pipeline: k3s v1.37.3+k3s1, node Ready; upgrade not yet run                                                      |
 | `stacks/platform`: cert-manager, CloudNativePG operator, Barman Cloud Plugin   | planned and applied through the pipeline (3 releases); all pods Running, plugin certificates Ready; upgrade not yet run                          |
@@ -101,10 +102,10 @@ scripts/digger-mask.sh                masks the Digger job token and backend hos
 scripts/oci-oidc-login.sh             GitHub OIDC token -> OCI session token
 scripts/arm1-ssh.sh                   SSH to arm-1 through tunnel and Access (+ self-test); used by stacks/k3s
 scripts/arm1-kube.sh                  k3s API through tunnel and Access for a Digger job (+ self-test); used by stacks/platform
-bootstrap/state/                      laptop: state bucket, S3 key user, OIDC trust, Vault secret store
+bootstrap/state/                      laptop: state bucket, S3 key user, OIDC trust, Vault secret store, authentik backup bucket and alarms
 bootstrap/state/github-env.sh         laptop: sets and rotates the production environment secrets
 bootstrap/micro-1/                    laptop + VM: tunnel, DNS, Digger backend
-bootstrap/arm-1/                      laptop + VM: CI tunnel, Access service token, CI key on arm-1
+bootstrap/arm-1/                      laptop + VM: CI tunnel, Access service token, CI key on arm-1, authentik tunnel and Secrets
 stacks/oci/                           pipeline: VMs, network, quotas, budget (milestone 1)
 stacks/k3s/                           pipeline: k3s on arm-1 over SSH (+ install script self-test)
 stacks/platform/                      pipeline: cert-manager, CloudNativePG operator, Barman plugin (applied)

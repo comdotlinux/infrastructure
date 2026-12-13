@@ -7,6 +7,7 @@
 #   - IAM policies for both users
 #   - the secret store: a shared vault with a software-protected master key
 #   - a quota that forbids paid Virtual Private Vaults
+#   - in backup.tf: the authentik backup bucket, its S3 key user and alarms
 
 data "oci_objectstorage_namespace" "this" {
   compartment_id = var.tenancy_ocid
