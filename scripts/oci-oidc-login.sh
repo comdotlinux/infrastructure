@@ -51,16 +51,21 @@ pub=$(openssl pkey -in "$key" -pubout -outform DER | base64 -w0)
 fingerprint=$(openssl pkey -in "$key" -pubout -outform DER | openssl md5 -c | awk '{print $NF}')
 
 # 3. Token exchange. Client credentials and the JWT go through the curl config on stdin.
-token=$(printf 'user = "%s:%s"\ndata-urlencode = "subject_token=%s"\n' \
+# No --fail: Oracle's answer to a refused exchange names the reason, and only its
+# `error` and `error_description` fields are printed, never the raw answer.
+resp=$(printf 'user = "%s:%s"\ndata-urlencode = "subject_token=%s"\n' \
     "$OCI_CLIENT_ID" "$OCI_CLIENT_SECRET" "$jwt" \
-  | curl -fsS --max-time 30 --config - \
+  | curl -sS --max-time 30 --config - \
     -H "Content-Type: application/x-www-form-urlencoded" \
     --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
     --data-urlencode "requested_token_type=urn:oci:token-type:oci-upst" \
     --data-urlencode "subject_token_type=jwt" \
     --data-urlencode "public_key=$pub" \
-    "${OCI_DOMAIN_URL%/}/oauth2/v1/token" \
-  | jq -er '.token') || fail "token exchange failed"
+    "${OCI_DOMAIN_URL%/}/oauth2/v1/token") || fail "token exchange request failed"
+token=$(jq -er '.token // empty' <<<"$resp" 2>/dev/null) || fail "token exchange refused: $(
+  jq -r '"\(.error // "no error field"): \(.error_description // "no description")"' \
+    <<<"$resp" 2>/dev/null || echo "answer is not JSON"
+)"
 echo "::add-mask::$token"
 
 # 4. Config profile.
