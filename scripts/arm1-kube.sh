@@ -63,7 +63,8 @@ arm1-ssh.sh 'sudo -n cat /etc/rancher/k3s/k3s.yaml' >"$kubeconfig" 2>>"$log" ||
 
 # The layout k3s v1.37 writes: clientaccess.WriteClientKubeConfig
 # (pkg/clientaccess/kubeconfig.go) through client-go's clientcmd.WriteToFile, keys in
-# sorted order. Each line reduced to its indentation, `- ` and key must give exactly
+# sorted order, no `preferences`; confirmed against arm-1's k3s.yaml (key names only)
+# on 2026-12-13. Each line reduced to its indentation, `- ` and key must give exactly
 # this. Any other key (exec, auth-provider, token, proxy-url, tls-server-name, a file
 # path form), a second cluster, context or user, or a key moved to another block
 # would let client-go in the helm provider run a program, skip the CA or use another
@@ -82,7 +83,6 @@ contexts:
   name:
 current-context:
 kind:
-preferences:
 users:
 - name:
   user:
@@ -90,10 +90,10 @@ users:
     client-key-data:'
 
 # Printable ASCII and newlines only: YAML also breaks lines at CR, NEL, LS and PS.
-# Then plain values only: no flow style (except `preferences: {}`), quotes,
+# Then plain values only: no flow style, quotes,
 # anchors, aliases, tags, block scalars or comments. No message shows file content.
 LC_ALL=C grep -q '[^ -~]' "$kubeconfig" && die "the kubeconfig has a byte outside printable ASCII"
-[[ $(grep -vxF 'preferences: {}' "$kubeconfig" | grep -c '[][{}"'\''&*!|>%@`#]') == 0 ]] ||
+grep -q '[][{}"'\''&*!|>%@`#]' "$kubeconfig" &&
   die "the kubeconfig has a value that is not a plain scalar"
 [[ $(sed -E 's/^( *(- )?[a-zA-Z-]+:).*/\1/' "$kubeconfig") == "$k3s_skeleton" ]] ||
   die "the kubeconfig does not have the layout k3s writes"
