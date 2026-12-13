@@ -141,7 +141,8 @@ rules above and Docker's chains.
 
 ## Kubeconfig for later stacks
 
-`scripts/arm1-kube.sh`, for `stacks/platform` (planned) and the stacks after it.
+`scripts/arm1-kube.sh`, for `stacks/platform` ([platform.md](platform.md)) and the
+stacks after it.
 Written, tested with stubs (`scripts/arm1-kube.test.sh`); not yet run. The Digger job
 runs it from `.trusted` only when the job's project is `platform`
 (`fromJSON(inputs.spec).job.projectName`). No kubeconfig is stored in state, outputs

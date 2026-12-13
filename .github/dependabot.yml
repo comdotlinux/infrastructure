@@ -16,6 +16,7 @@ updates:
       - /bootstrap/micro-1
       - /bootstrap/arm-1
       - /stacks/oci
+      - /stacks/platform
     schedule:
       interval: weekly
     cooldown:

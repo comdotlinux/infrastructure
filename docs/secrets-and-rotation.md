@@ -134,7 +134,8 @@ environment holds these seven entries, for the path from a CI job to arm-1 throu
 the `arm-1-ci` tunnel ([bootstrap.md](bootstrap.md#bootstraparm-1)).
 `digger_workflow.yml` reads them in the Digger step for `stacks/k3s`, which runs
 `scripts/arm1-ssh.sh` ([pipeline.md](pipeline.md#projects)); that path worked on the
-first `stacks/k3s` apply.
+first `stacks/k3s` apply. For `stacks/platform`, `scripts/arm1-kube.sh` reads them in
+its own step to open the k3s API ([platform.md](platform.md)); not yet run.
 
 | Name                        | Kind       | Source                                                   |
 | --------------------------- | ---------- | -------------------------------------------------------- |

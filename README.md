@@ -23,7 +23,8 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | `bootstrap/arm-1`: CI tunnel to arm-1 (SSH, k3s API), Access service token     | applied from the laptop; SSH through the tunnel used from the laptop and a GitHub runner                                                         |
 | `stacks/oci`: existing VMs, network, quotas, budget                            | imported from the laptop; planned and applied through the pipeline, no changes                                                                   |
 | `stacks/k3s`: k3s on arm-1 over the CI tunnel, firewall rules for pods         | planned and applied through the pipeline: k3s v1.37.3+k3s1, node Ready; upgrade not yet run                                                      |
-| CloudNativePG, authentik, Google sign-in (milestone 2)                         | planned                                                                                                                                          |
+| `stacks/platform`: cert-manager, CloudNativePG operator, Barman Cloud Plugin   | written, tested offline; not yet applied                                                                                                         |
+| CloudNativePG database, authentik, Google sign-in (milestone 2)                | planned                                                                                                                                          |
 
 ## Architecture
 
@@ -43,7 +44,8 @@ flowchart LR
       traefik --> apps[apps behind<br/>authentik outpost]
       cfd2[cloudflared]
       cfd3[cloudflared arm-1-ci<br/>applied] --> sshd[sshd :22<br/>CI key, loopback only]
-      cfd3 -.->|k3s API, later| k3s
+      cfd3 -.->|k3s API: helm, not yet applied| k3s
+      k3s --> plat[cert-manager, CNPG operator,<br/>Barman plugin<br/>stacks/platform: not yet applied]
       sshd -.->|install-k3s.sh| k3s
     end
     os[(Object Storage<br/>state + backups)]
@@ -69,12 +71,16 @@ flowchart LR
   inside the cluster, because OpenTofu is what builds the cluster.
 - **arm-1** runs k3s; CloudNativePG and authentik follow (milestone 2, planned).
   GitHub runners reach its SSH through a second tunnel, `arm-1-ci`, that Cloudflare
-  Access opens only for one service token; the k3s API path is for later stacks
+  Access opens only for one service token; the k3s API path is for
+  `stacks/platform`
   ([docs/bootstrap.md](docs/bootstrap.md#bootstraparm-1); applied).
   `stacks/k3s` installs and upgrades k3s over that SSH path: a pinned release,
   checked by SHA-256, Traefik as a ClusterIP service, no ServiceLB, and three
   firewall rules for the pod network ([docs/k3s.md](docs/k3s.md); applied through
   the pipeline).
+  `stacks/platform` installs cert-manager, the CloudNativePG operator and its Barman
+  Cloud Plugin with Helm, over the k3s API through the same tunnel
+  ([docs/platform.md](docs/platform.md); not yet applied).
 - **Ingress** uses Cloudflare tunnels: `cloudflared` connects outbound, so no inbound
   port other than SSH is open on either VM. Every tunnel runs with `--post-quantum`.
 - **State** lives in an Object Storage bucket through its S3-compatible API,
@@ -101,7 +107,7 @@ bootstrap/micro-1/                    laptop + VM: tunnel, DNS, Digger backend
 bootstrap/arm-1/                      laptop + VM: CI tunnel, Access service token, CI key on arm-1
 stacks/oci/                           pipeline: VMs, network, quotas, budget (milestone 1)
 stacks/k3s/                           pipeline: k3s on arm-1 over SSH (+ install script self-test)
-stacks/platform/                      planned: cert-manager, CloudNativePG, Barman plugin, cloudflared
+stacks/platform/                      pipeline: cert-manager, CloudNativePG operator, Barman plugin (not yet applied)
 stacks/authentik/                     planned: database, backups, authentik
 stacks/identity/                      planned: authentik sources, groups, apps, bindings
 ```
