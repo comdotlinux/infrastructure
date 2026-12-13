@@ -17,7 +17,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | `bootstrap/state`: state bucket, S3 key user, OIDC trust | applied; token exchange and S3 access not yet tested |
 | `bootstrap/state`: Oracle Vault secret store, vault quota | applied; holds no secrets yet |
 | `bootstrap/micro-1`: tunnel, DNS, Digger backend on Docker Compose | written, not yet applied |
-| `stacks/oci`: existing VMs, network, quotas, budget | written, compared with the live resources; not yet imported into the remote state |
+| `stacks/oci`: existing VMs, network, quotas, budget | imported into the remote state from the laptop; plan shows no changes. Not yet planned through the pipeline |
 | k3s, CloudNativePG, authentik, Google sign-in (milestone 2) | planned |
 
 ## Architecture
@@ -99,7 +99,7 @@ stacks/oci/run.sh init
 stacks/oci/run.sh plan    # expected: "No changes"
 ```
 
-Any "must be replaced" or "destroy" in that plan is a stop. Not run yet.
+Any "must be replaced" or "destroy" in that plan is a stop. Run on 2026-12-13: 10 imports, plan showed no changes.
 
 ## Why it costs nothing
 
