@@ -15,6 +15,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | Repository, CI lint and secret scan (`ci.yml`) | built |
 | Digger workflow, fork guard, OPA access policy, OIDC login script | written, not yet run |
 | `bootstrap/state`: state bucket, S3 key user, OIDC trust | written, not yet applied |
+| `bootstrap/state`: Oracle Vault secret store, vault quota | written, planned against the tenancy, not yet applied |
 | `bootstrap/micro-1`: tunnel, DNS, Digger backend on Docker Compose | written, not yet applied |
 | `stacks/oci`: existing VMs, network, quotas, budget | written, not yet imported |
 | k3s, CloudNativePG, authentik, Google sign-in (milestone 2) | planned |
@@ -39,12 +40,14 @@ flowchart LR
     end
     os[(Object Storage<br/>state + backups)]
     iam[IAM identity domain<br/>OIDC trust]
+    vault[(Oracle Vault<br/>secrets, planned)]
   end
   cf1 --> cfd1
   digger -->|workflow_dispatch| gha[GitHub Actions<br/>hosted runner]
   gha -->|OIDC token exchange| iam
   gha -->|tofu plan / apply| oci
   gha -->|state| os
+  gha -->|read secrets| vault
   cnpg -->|Barman backups| os
   user([Visitors]) --> cf2[Cloudflare tunnel] --> cfd2 --> traefik
 ```
@@ -134,7 +137,7 @@ Built (in this repository, checked on every pull request):
 - **`CODEOWNERS`** and **`SECURITY.md`** (private vulnerability reporting).
 - **Least-privilege OCI access** (written, not yet applied): the CI service user can
   read and update the resources of `stacks/oci` and cannot create or delete them;
-  it cannot hold API keys, auth tokens or passwords. The state key holder can only
+  it can manage secrets only in the one vault, with its one key; it cannot hold API keys, auth tokens or passwords. The state key holder can only
   read and write objects in the state bucket and cannot delete old state versions.
 
 GitHub repository settings (branch protection, the `production` environment,
@@ -142,9 +145,24 @@ private vulnerability reporting) are configured outside this repository.
 
 ## Secrets
 
-None are in this repository. They live in the `production` environment of GitHub
-Actions and reach OpenTofu as `TF_VAR_*` and `AWS_*` variables; every matching
-OpenTofu variable is `sensitive`, because Digger posts plans as public comments.
+None are in this repository. Every OpenTofu variable or output that carries one is
+`sensitive`, because Digger posts plans as public comments.
+
+- **GitHub `production` environment**: only the three secrets needed before a job
+  can reach OCI: the OIDC client id and secret, the state bucket S3 key, and the
+  state encryption passphrase. They reach OpenTofu as `TF_VAR_*` and `AWS_*`
+  variables.
+- **Oracle Vault** (`bootstrap/state`, written, not yet applied): every other
+  secret. A shared vault (`DEFAULT` type) with a software-protected AES-256 master
+  key, both free; the plan fails if either is changed to a paid type. A quota
+  (`no-private-vault`) forbids paid Virtual Private Vaults. The CI service user may
+  read and manage secrets in this vault only, with this key only.
+- **Owner-entered secrets** (for example OAuth client secrets) are created in the OCI
+  Console and adopted with `tofu import` plus `lifecycle { ignore_changes =
+  [secret_content] }`, so OpenTofu never overwrites them. Secrets generated during a
+  run are written by OpenTofu.
+- `micro-1` keeps its own local `secrets.env`.
+
 Every generated secret (webhook secret, bearer token, database passwords, state
 passphrase) is at least 32 random bytes:
 

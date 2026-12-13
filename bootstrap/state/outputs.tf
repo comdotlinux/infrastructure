@@ -25,3 +25,18 @@ output "oidc_client_secret" {
   value     = oci_identity_domains_app.github_oidc.client_secret
   sensitive = true
 }
+
+output "vault_id" {
+  value     = oci_kms_vault.store.id
+  sensitive = true
+}
+
+output "vault_key_id" {
+  value     = oci_kms_key.store.id
+  sensitive = true
+}
+
+output "vault_management_endpoint" {
+  value     = oci_kms_vault.store.management_endpoint
+  sensitive = true
+}
