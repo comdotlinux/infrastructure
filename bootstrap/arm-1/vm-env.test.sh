@@ -167,7 +167,7 @@ FAKE_SSHD_T=$'allowusers ubuntu\n' check 0 "ci-user, ubuntu" ci-user
 [[ -z $(ls "$root/etc/sudoers.d") ]] || fail "ubuntu path wrote a sudoers file"
 grep -q WARNING "$tmp/out" && fail "warning although AllowUsers names ubuntu"
 backups=("$ak".bak-*)
-[[ ${#backups[@]} == 1 ]] && [[ $(<"${backups[0]}") == "$owner_keys" ]] || fail "no backup with the owner's keys"
+if [[ ${#backups[@]} != 1 || $(<"${backups[0]}") != "$owner_keys" ]]; then fail "no backup with the owner's keys"; fi
 check 0 "ci-user, ubuntu, again" ci-user
 [[ $(grep -c 'arm-1-ci-tunnel-key$' "$ak") == 1 ]] || fail "CI key line added twice"
 [[ $(<"$ak") == "$owner_keys"$'\n'"$ci_line" ]] || fail "second run changed the owner's keys"

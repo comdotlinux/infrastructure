@@ -183,9 +183,8 @@ not update this pin.
 Either way the CI user is root on arm-1: k3s install and upgrades need root. Whoever
 holds the CI key and the service token is root on arm-1.
 
-The CI key line is
-`from="127.0.0.1,::1",restrict ssh-ed25519 <key> arm-1-ci-tunnel-key`. The key works
-only from loopback, that is through the tunnel (cloudflared connects to
+The CI key line carries the options `from="127.0.0.1,::1",restrict` and ends with
+the comment `arm-1-ci-tunnel-key`. The key works only from loopback, that is through the tunnel (cloudflared connects to
 `localhost:22`), never on the public port 22. `restrict` turns off port, agent and X11
 forwarding and the PTY. The fixed comment `arm-1-ci-tunnel-key` marks the line:
 `ci-user` replaces only that line, `remove-ci-key` removes only that line.
