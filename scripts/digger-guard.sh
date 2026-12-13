@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Refuses Digger jobs unless the owner requested them for a pull request from a branch
-# of this repository, at the pull request's current head commit. Runs in its own job,
+# Refuses Digger jobs unless the Digger GitHub App (or the owner) started the run and the
+# owner requested the job for a pull request from a branch of this repository, at the
+# pull request's current head commit. Runs in its own job,
 # with no secret and no environment, before the Digger job. Fails closed: anything
 # unexpected exits non-zero.
 #
@@ -10,6 +11,9 @@
 #                            `env:`, because GitHub prints a step's env in the public log.
 #   GITHUB_REPOSITORY        owner/name of this repository (set by GitHub Actions)
 #   GITHUB_REPOSITORY_OWNER  owner login (set by GitHub Actions); the only allowed requester
+#   GITHUB_TRIGGERING_ACTOR  account that started this run (set by GitHub Actions)
+#   DIGGER_APP_BOT           repository variable: login of the Digger App's bot,
+#                            `<slug>[bot]`; the backend dispatches runs as that bot
 #   GH_TOKEN                 the job's own github.token, read access to pull requests
 #   GITHUB_API_URL           optional, defaults to https://api.github.com
 #
@@ -28,7 +32,12 @@ fail() { echo "digger-guard: $*" >&2; exit 1; }
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}"
 : "${GITHUB_REPOSITORY_OWNER:?GITHUB_REPOSITORY_OWNER is not set}"
 : "${GH_TOKEN:?GH_TOKEN is not set}"
+: "${GITHUB_TRIGGERING_ACTOR:?GITHUB_TRIGGERING_ACTOR is not set}"
+: "${DIGGER_APP_BOT:?DIGGER_APP_BOT is not set (repository variable, see docs/pipeline.md)}"
 api="${GITHUB_API_URL:-https://api.github.com}"
+
+[[ "$GITHUB_TRIGGERING_ACTOR" == "$DIGGER_APP_BOT" || "$GITHUB_TRIGGERING_ACTOR" == "$GITHUB_REPOSITORY_OWNER" ]] \
+  || fail "run started by '$GITHUB_TRIGGERING_ACTOR', not by '$DIGGER_APP_BOT' or '$GITHUB_REPOSITORY_OWNER'"
 
 spec=$(jq -er '.inputs.spec | strings' "$GITHUB_EVENT_PATH") \
   || fail "event has no inputs.spec"

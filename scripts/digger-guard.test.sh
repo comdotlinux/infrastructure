@@ -13,6 +13,7 @@ EOF
 chmod +x "$tmp/curl"
 
 export GITHUB_REPOSITORY=owner/repo GITHUB_REPOSITORY_OWNER=owner GH_TOKEN=dummy PATH="$tmp:$PATH"
+export DIGGER_APP_BOT='digger-app-1[bot]' GITHUB_TRIGGERING_ACTOR='digger-app-1[bot]'
 export GITHUB_EVENT_PATH="$tmp/event.json"
 sha=0123456789abcdef0123456789abcdef01234567
 pr_with() { # head-repo
@@ -61,6 +62,14 @@ check 1 "commit is not the PR head" "$(spec_with '{"commit":"fffffffffffffffffff
 check 1 "commit empty" "$(spec_with '{"commit":""}')" "$same"
 check 1 "branch is not the PR head" "$(spec_with '{"branch":"main"}')" "$same"
 check 1 "branch missing" "$(jq -c 'del(.job.branch)' <<<"$spec")" "$same"
+GITHUB_TRIGGERING_ACTOR=owner check 0 "run started by the owner" "$spec" "$same"
+GITHUB_TRIGGERING_ACTOR=someone check 1 "run started by someone else" "$spec" "$same"
+GITHUB_TRIGGERING_ACTOR='other-app[bot]' check 1 "run started by another App" "$spec" "$same"
+DIGGER_APP_BOT='' check 1 "DIGGER_APP_BOT empty" "$spec" "$same"
+unset DIGGER_APP_BOT; check 1 "DIGGER_APP_BOT unset" "$spec" "$same"
+export DIGGER_APP_BOT='digger-app-1[bot]'
+unset GITHUB_TRIGGERING_ACTOR; check 1 "triggering actor unset" "$spec" "$same"
+export GITHUB_TRIGGERING_ACTOR='digger-app-1[bot]'
 
 # digger-mask.sh
 check 0 "mask: valid spec" "$spec" "" digger-mask.sh

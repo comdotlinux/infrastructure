@@ -8,7 +8,7 @@
 # job of this repository runs in it. The CLI reads the access policy of that
 # organisation and allows everything when there is none (libs/policy/policy.go,
 # DefaultAccessPolicy). Find the name with:
-#   sudo docker compose exec -T postgres psql -U digger -d digger -c "SELECT o.name
+#   sudo docker compose --env-file secrets.env exec -T postgres psql -U digger -d digger -c "SELECT o.name
 #     FROM organisations o JOIN github_app_installation_links l ON l.organisation_id = o.id
 #     WHERE l.deleted_at IS NULL AND o.deleted_at IS NULL"
 # The name also appears as `backend_organisation_hostname` in a Digger job's spec.
@@ -21,7 +21,8 @@ set -euo pipefail
 org="${1:?usage: $0 <digger organisation name, dggr-def-...>}"
 cd "$(dirname "$0")"
 
-docker compose exec -T postgres psql -U digger -d digger -v ON_ERROR_STOP=1 -q \
+# --env-file: compose.yml requires POSTGRES_PASSWORD even for exec.
+docker compose --env-file secrets.env exec -T postgres psql -U digger -d digger -v ON_ERROR_STOP=1 -q \
   -v org="$org" -v policy="$(<access-policy.rego)" <<'SQL'
 BEGIN;
 -- Only an organisation linked to a GitHub App installation; \gset fails on no row.

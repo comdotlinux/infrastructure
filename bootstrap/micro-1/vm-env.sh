@@ -7,8 +7,11 @@
 #
 # Usage: bootstrap/micro-1/vm-env.sh init               create secrets.env (never overwrites)
 #        bootstrap/micro-1/vm-env.sh copy-ui-password   web UI password to the clipboard
+#        bootstrap/micro-1/vm-env.sh prepare-app        clear GITHUB_ORG, restart the backend
+#        bootstrap/micro-1/vm-env.sh set-app            App values from the copied setup page
+#        bootstrap/micro-1/vm-env.sh install-policy     access policy for the App's organisation
 #
-# The GitHub App values stay empty until the App exists; see docs/bootstrap.md.
+# The GitHub App values stay empty until the App exists; see docs/pipeline.md.
 set -euo pipefail
 
 die() { echo "vm-env.sh: $*" >&2; exit 1; }
@@ -22,16 +25,35 @@ remote_dir='infrastructure/bootstrap/micro-1' # clone of this repository on the 
 source "$conf/micro-1.vars"
 : "${MICRO1_SSH:?missing in micro-1.vars}" "${TF_VAR_digger_hostname:?missing in micro-1.vars}"
 
+# Replaces the KEY=value lines read from stdin in secrets.env on the VM, keeps the old
+# file as secrets.env.bak-<time> and restarts the backend. Values never appear in an
+# argument list.
+update_vm() {
+  local remote
+  # shellcheck disable=SC2016 # expanded by the remote shell
+  remote='set -euo pipefail; umask 077; cd "$HOME/$0"
+[[ -f secrets.env ]] || { echo "no secrets.env on the VM" >&2; exit 1; }
+new=$(mktemp secrets.env.new.XXXXXX)
+awk -F= "BEGIN { while ((getline l < \"/dev/stdin\") > 0) { split(l, f, \"=\"); set[f[1]] = l } }
+  \$1 in set { if (!(\$1 in done)) print set[\$1]; done[\$1] = 1; next }
+  { print }
+  END { for (k in set) if (!(k in done)) print set[k] }" secrets.env >"$new"
+ln secrets.env "secrets.env.bak-$(date +%Y%m%dT%H%M%S.%N)"
+mv "$new" secrets.env
+sudo docker compose --env-file secrets.env up -d'
+  ssh -o ControlPath=none "$MICRO1_SSH" bash -c "$(printf '%q' "$remote")" "$remote_dir"
+}
+
 case ${1:-} in
   init)
-    owner=$(gh api user --jq .login) || die "gh is not logged in"
-    # Runs on the VM: $1 hostname, $2 GitHub owner, tunnel token on stdin.
+    # Runs on the VM: $1 hostname, tunnel token on stdin. GITHUB_ORG stays empty: Digger
+    # sends the App manifest to /organizations/<GITHUB_ORG>/..., a 404 for a user account.
     # shellcheck disable=SC2016 # expanded by the remote shell
     remote='set -euo pipefail; umask 077; cd "$HOME/$0"
 [[ ! -e secrets.env ]] || { echo "secrets.env exists on the VM, not overwriting" >&2; exit 1; }
 IFS= read -r token || true; [[ -n $token ]] || { echo "no tunnel token on stdin" >&2; exit 1; }
 {
-  printf "DIGGER_HOSTNAME=%s\nGITHUB_ORG=%s\n" "$1" "$2"
+  printf "DIGGER_HOSTNAME=%s\nGITHUB_ORG=\n" "$1"
   printf "POSTGRES_PASSWORD=%s\n" "$(openssl rand -hex 32)"
   printf "BEARER_AUTH_TOKEN=%s\n" "$(openssl rand -base64 32)"
   printf "HTTP_BASIC_AUTH_USERNAME=admin\n"
@@ -44,7 +66,7 @@ IFS= read -r token || true; [[ -n $token ]] || { echo "no tunnel token on stdin"
 echo "created secrets.env on $(hostname), mode $(stat -c %a secrets.env)"'
     "$here/run.sh" output -raw tunnel_token |
       ssh -o ControlPath=none "$MICRO1_SSH" bash -c "$(printf '%q' "$remote")" \
-        "$remote_dir" "$TF_VAR_digger_hostname" "$owner"
+        "$remote_dir" "$TF_VAR_digger_hostname"
     ;;
   copy-ui-password)
     # shellcheck disable=SC2029 # $remote_dir is meant to expand here
@@ -53,5 +75,55 @@ echo "created secrets.env on $(hostname), mode $(stat -c %a secrets.env)"'
       tr -d '\n' | wl-copy
     echo "web UI password is in the clipboard; user name: admin"
     ;;
-  *) die "usage: $0 init | copy-ui-password" ;;
+  prepare-app)
+    # Secrets.env files written before GITHUB_ORG was left empty carry the owner's login.
+    printf 'GITHUB_ORG=\n' | update_vm
+    echo "GITHUB_ORG cleared on the VM, backend restarted"
+    ;;
+  set-app)
+    # The result page of /github/exchange-code holds the App's secrets: never leave it
+    # in the clipboard, not even when the page is refused.
+    trap 'wl-copy --clear' EXIT
+    page=" $(wl-paste --no-newline) " || die "clipboard is empty"
+    value() { # label: the single token after it. An empty value leaves the next label
+      # there, which fails: every label starts with gh- or contains ':', no value does.
+      local re="[[:space:]]${1// /[[:space:]]+}[[:space:]]+([A-Za-z0-9+/=._-]+)[[:space:]]"
+      [[ $page =~ $re && ${BASH_REMATCH[1]} != gh-* ]] && printf '%s' "${BASH_REMATCH[1]}"
+    }
+    lines=''
+    for pair in GITHUB_APP_ID=gh-app-id: GITHUB_APP_CLIENT_ID=gh-app-client-id: \
+      GITHUB_APP_CLIENT_SECRET=gh-app-client-secret: \
+      'GITHUB_APP_PRIVATE_KEY_BASE64=gh-app-key-file Base64 encoded:' \
+      GITHUB_WEBHOOK_SECRET=gh-webhook-secret:; do
+      v=$(value "${pair#*=}") || die "no value after '${pair#*=}': select the whole result page, copy, retry"
+      lines+="${pair%%=*}=$v"$'\n'
+      case ${pair%%=*} in
+        GITHUB_APP_ID) [[ $v =~ ^[0-9]+$ ]] || die "App id is not a number"; id=$v ;;
+        GITHUB_APP_PRIVATE_KEY_BASE64)
+          key=$(base64 -d <<<"$v" 2>/dev/null) || key=''
+          [[ $key == -----BEGIN*-----END* ]] ||
+            die "the private key is not a Base64 PEM key (incomplete copy?)" ;;
+      esac
+    done
+    printf '%s' "$lines" | update_vm
+    echo "GitHub App $id: values written to secrets.env on the VM, backend restarted"
+    if [[ $page =~ https://github\.com/apps/([a-z0-9-]+)/installations/new ]]; then
+      slug=${BASH_REMATCH[1]}
+      echo "install it on this repository only: https://github.com/apps/$slug/installations/new"
+      echo "then: bootstrap/micro-1/vm-env.sh install-policy"
+      echo "      gh variable set DIGGER_APP_BOT --body '${slug}[bot]'"
+    fi
+    echo "done"
+    ;;
+  install-policy)
+    # Runs on the VM: $0 directory. The SQL is the one in install-policy.sh.
+    # shellcheck disable=SC2016 # expanded by the remote shell
+    remote='set -euo pipefail; cd "$HOME/$0"
+org=$(sudo docker compose --env-file secrets.env exec -T postgres psql -U digger -d digger -AtX -c "SELECT DISTINCT o.name FROM organisations o JOIN github_app_installation_links l ON l.organisation_id = o.id WHERE l.deleted_at IS NULL AND o.deleted_at IS NULL")
+[[ $org =~ ^dggr-def-[0-9a-f]{8}$ ]] || { echo "need exactly one Digger organisation with a GitHub App installation, found: ${org:-none}" >&2; exit 1; }
+sudo ./install-policy.sh "$org"
+echo "organisation: $org"'
+    ssh -o ControlPath=none "$MICRO1_SSH" bash -c "$(printf '%q' "$remote")" "$remote_dir"
+    ;;
+  *) die "usage: $0 init | copy-ui-password | prepare-app | set-app | install-policy" ;;
 esac

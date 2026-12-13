@@ -87,6 +87,6 @@ encrypted. `setup.sh` runs on the VM (`sudo ./setup.sh`): swap, Docker, then
 (laptop) creates that file on the VM without showing a value: random secrets are
 generated there, the tunnel token is piped over SSH, and the GitHub App values stay
 empty until the App exists. `vm-env.sh copy-ui-password` puts the web UI password
-into the clipboard. After the
-GitHub App is installed, `install-policy.sh` installs the access policy; see
-[pipeline.md](pipeline.md).
+into the clipboard. `vm-env.sh prepare-app`, `set-app` and `install-policy` create
+the GitHub App and install the access policy; see
+[Create the GitHub App](pipeline.md#create-the-github-app).
