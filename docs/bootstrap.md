@@ -149,8 +149,9 @@ of `always-free-cap-services`. Previous versions are stored bytes and are inside
 those quotas too (an inference: the quota's description is "Total storage size in
 bytes"). Compartments and quotas have no line item in Oracle's
 [price list](https://www.oracle.com/cloud/price-list/), where Identity and Access
-Management is priced per user only; no Oracle page found says in words that they are
-free. The Always Free allowance also has a limit of 50,000 Object Storage API
+Management is priced per user only. Oracle does not state explicitly that compartments
+are free; the owner approved the compartment on 2026-12-13 because compartments are
+IAM objects with no billable SKU. The Always Free allowance also has a limit of 50,000 Object Storage API
 requests a month (Always Free resources page); WAL archiving makes at most 288
 uploads a day, about 8,600 a month, plus the daily base backup and one retention run
 a day (`stacks/authentik` sets the interval to 24 hours; docs/authentik.md has the

@@ -6,7 +6,9 @@
 # Always Free: Object Storage within the 10 GiB quota of always-free-cap-services and
 # the 8 GiB quota below; Monitoring (500 million ingestion, 1 billion retrieval data
 # points) and Notifications (1000 emails a month) per Oracle's Always Free resources
-# page. Compartments and quotas have no line item in Oracle's price list.
+# page. Compartments and quotas have no line item in Oracle's price list; Oracle does
+# not state that compartments are free, and the owner approved this one on 2026-12-13
+# (IAM objects, no billable SKU).
 
 locals {
   backup_bucket = "authentik-backups"
