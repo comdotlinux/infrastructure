@@ -223,9 +223,21 @@ Every command that runs on arm-1 goes over the owner's SSH session with
 
 - Login page: `https://auth.example.org/`. Admin interface:
   `https://auth.example.org/if/admin/`.
-- Admin user: `akadmin`. Its password is in the owner's password manager. The
-  cluster and the Vault hold only its hash (`authentik-bootstrap`,
-  `authentik-bootstrap-password-hash`).
+- Admin user: `akadmin`. Its password is in the owner's password manager and in the
+  Vault (`authentik-admin-password`); arm-1 holds only its hash
+  (`authentik-bootstrap`). To read it from the Vault (owner only; **this prints the
+  akadmin password to the terminal**, so clear the screen afterwards and never run it
+  in a recorded or shared session):
+
+  ```sh
+  export OCI_CLI_PROFILE=DEFAULT OCI_CLI_AUTH=security_token
+  ~/.local/bin/oci session authenticate
+  vault=$(bootstrap/state/run.sh output -raw vault_id)
+  ~/.local/bin/oci secrets secret-bundle get-secret-bundle-by-name --vault-id "$vault" \
+    --secret-name authentik-admin-password --query 'data."secret-bundle-content".content' \
+    --raw-output | base64 -d; echo
+  ```
+
 - After the first login:
   1. Enrol a second factor for akadmin: user interface (`/if/user/`), Settings, MFA
      Devices; a WebAuthn key or TOTP.
@@ -324,6 +336,7 @@ ssh "$ARM1_SSH" sudo k3s kubectl -n authentik get secret SECRET -o 'jsonpath={.d
 | `authentik-db-owner`       | `password`                          | `authentik-db-owner-password`           |
 | `authentik-db-owner`       | `username` (always `authentik`)     | none: fixed                             |
 | `authentik-bootstrap`      | `AUTHENTIK_BOOTSTRAP_PASSWORD_HASH` | `authentik-bootstrap-password-hash`     |
+| none: Vault only           | akadmin password                    | `authentik-admin-password`              |
 | `authentik-db-ca`          | `ca.crt`, `ca.key`                  | none: made by CloudNativePG             |
 | `authentik-db-server`      | `tls.crt`, `tls.key`                | none: made by CloudNativePG             |
 | `authentik-db-replication` | `tls.crt`, `tls.key`                | none: made by CloudNativePG             |
@@ -333,11 +346,11 @@ rebuilt cluster, and authentik reads the CA from the Secret. Where each value co
 from and how to rotate it:
 [secrets-and-rotation.md](secrets-and-rotation.md#authentik-on-arm-1).
 `bootstrap/arm-1/vm-env.sh check` compares the working copies with the Vault copies
-without printing them.
+without printing them, and the Vault's akadmin password with the bootstrap hash.
 
 ### Oracle Vault
 
-The nine Vault copies are in the vault `secret-store` from `bootstrap/state`. The
+The ten Vault secrets are in the vault `secret-store` from `bootstrap/state`. The
 owner reads and writes them with the OCI CLI session from `oci session authenticate`
 (`~/.local/bin/oci`, `OCI_CLI_PROFILE=DEFAULT`, `OCI_CLI_AUTH=security_token`); the
 commands, the Console path, the free-tier limits, the naming scheme and what the CI
