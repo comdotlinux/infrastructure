@@ -67,7 +67,7 @@ locals {
   # routes in Digger v0.6.157 backend/bootstrap/main.go:
   #   /github/webhook  GitHub App webhook
   #   /repos/, /orgs/  Digger CLI on the runner: policies, job status, project reports
-  # Everything else (web UI, /api, /tokens, /_internal) answers 404 at Cloudflare.
+  # Everything else (web UI, /api, /tokens, /_internal) answers 403 at Cloudflare.
   # The /repos/ and /orgs/ prefixes also carry the admin PUT routes for policies; those
   # still need the admin bearer token.
   runtime_paths = "^/(github/webhook$|repos/|orgs/)"

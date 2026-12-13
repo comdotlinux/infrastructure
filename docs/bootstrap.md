@@ -15,10 +15,12 @@ purpose only:
 | `state-passphrase`    | state encryption passphrase, mode 600, also in the password manager      |
 | `stack-oci.vars`      | exports the availability domains and the budget alert email              |
 | `import-stack-oci.sh` | one-time `tofu import` of the existing resources, with their OCIDs       |
+| `micro-1.vars`        | exports the Cloudflare account id, zone id and the Digger hostname       |
+| `cloudflare-token`    | Cloudflare API token (Tunnel Edit, DNS Edit on the zone), mode 600       |
 
 ## The `run.sh` wrappers
 
-Both load their inputs from the files above, so that no identifier or secret is
+All three load their inputs from the files above, so that no identifier or secret is
 typed, printed or committed, and set `TF_INPUT=0` so that missing input fails.
 
 - `bootstrap/state/run.sh <tofu args>`: runs `tofu` in `bootstrap/state`. Its state
@@ -27,6 +29,10 @@ typed, printed or committed, and set `TF_INPUT=0` so that missing input fails.
   state. It takes the S3 endpoint and key from the `bootstrap/state` outputs without
   printing them. The pipeline sets the same variables from the `production`
   environment instead.
+- `bootstrap/micro-1/run.sh <tofu args>`: runs `tofu` in `bootstrap/micro-1`. It
+  loads `micro-1.vars` (Cloudflare account id, zone id, hostname) and the API token
+  from the `cloudflare-token` file. Its state is local and encrypted, like
+  `bootstrap/state`.
 
 `bootstrap/state/github-env.sh` sets those environment secrets from the same sources;
 see [secrets-and-rotation.md](secrets-and-rotation.md).
@@ -74,8 +80,8 @@ Any "must be replaced" or "destroy" in that plan is a stop. Run on 2026-12-13:
 
 ## `bootstrap/micro-1`
 
-Written, not yet applied. `main.tf` (laptop, `CLOUDFLARE_API_TOKEN` in the
-environment) creates the Cloudflare tunnel and DNS record; its state stays local and
+Written, not yet applied. `main.tf` (laptop, through `bootstrap/micro-1/run.sh`)
+creates the Cloudflare tunnel and DNS record; its state stays local and
 encrypted. `setup.sh` runs on the VM (`sudo ./setup.sh`): swap, Docker, then
 `docker compose up -d` once the local `secrets.env` exists with mode 600. After the
 GitHub App is installed, `install-policy.sh` installs the access policy; see
