@@ -27,6 +27,7 @@ override.tf.json
 .env
 .env.*
 secrets.env
+secrets.env.*
 !secrets.env.example
 *.pem
 *.key

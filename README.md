@@ -72,7 +72,7 @@ flowchart LR
 .github/workflows/digger_workflow.yml Digger jobs: guard, OCI login, plan/apply
 digger.yml                            Digger projects
 docs/                                 operator details, linked from AGENTS.md
-scripts/digger-guard.sh               owner-only, no forks, PR head only (+ offline self-test)
+scripts/digger-guard.sh               App bot or owner run, owner-only, no forks, PR head only (+ self-test)
 scripts/digger-mask.sh                masks the Digger job token and backend hostname
 scripts/oci-oidc-login.sh             GitHub OIDC token -> OCI session token
 bootstrap/state/                      laptop: state bucket, S3 key user, OIDC trust, Vault secret store
@@ -109,7 +109,8 @@ As You Go, so the guards below keep usage inside that allowance:
 
 The repository is public, so anyone can open a pull request. Digger itself has no
 fork check and no commenter permission check. Our guards, in order: a guard job from
-the default branch (owner only, no forks, pull request head only), the `production`
+the default branch (started by the Digger App's bot, owner only, no forks, pull
+request head only), the `production`
 environment with the owner's approval, masking of the Digger job spec, an OPA access
 policy on the Digger backend, and an OIDC trust in OCI bound to this repository and
 environment. Details and what is still untested: [docs/pipeline.md](docs/pipeline.md).
@@ -119,7 +120,8 @@ environment. Details and what is still untested: [docs/pipeline.md](docs/pipelin
 Built (in this repository, checked on every pull request):
 
 - **`ci.yml`**: gitleaks over the full history, `tofu fmt` and `tofu validate` per
-  directory, shellcheck plus an offline self-test of the fork guard, actionlint,
+  directory, shellcheck plus offline self-tests of the fork guard and the laptop
+  helpers, actionlint,
   zizmor (GitHub Actions static analysis, pedantic) and checkov (IaC
   misconfiguration scan). Deliberate checkov exceptions carry an inline reason.
 - **Workflows**: empty or read-only top-level permissions with per-job minimums,

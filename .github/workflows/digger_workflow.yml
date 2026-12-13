@@ -6,8 +6,10 @@
 #
 # Guards, in order:
 #   1. The `guard` job (no secret, no environment) runs scripts/digger-guard.sh from
-#      main: the owner requested the job, for a pull request from a branch of this
-#      repository, at its current head commit. It reads the spec from the event file.
+#      main: the Digger App's bot (repository variable DIGGER_APP_BOT) or the owner
+#      started the run, the owner requested the job, for a pull request from a branch
+#      of this repository, at its current head commit. It reads the spec from the
+#      event file.
 #   2. `environment: production` holds every secret and has a required reviewer, so
 #      GitHub waits for the owner's approval before the Digger job starts.
 #   3. scripts/digger-mask.sh masks the Digger job token and backend hostname before
@@ -47,6 +49,7 @@ jobs:
         run: scripts/digger-guard.sh
         env:
           GH_TOKEN: ${{ github.token }}
+          DIGGER_APP_BOT: ${{ vars.DIGGER_APP_BOT }}
 
   digger-job:
     name: Digger

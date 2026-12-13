@@ -73,6 +73,8 @@ jobs:
         run: scripts/digger-guard.test.sh
       - name: github-env self-test
         run: bootstrap/state/github-env.test.sh
+      - name: vm-env self-test
+        run: bootstrap/micro-1/vm-env.test.sh
 
   markdown:
     name: Markdown lint

@@ -37,7 +37,9 @@ fork check and no commenter permission check; these guards are ours:
 
 1. **Guard job** (`scripts/digger-guard.sh`), checked out from the default branch,
    in its own job with read-only permissions, no environment and no secret; the
-   Digger job needs it. It reads the Digger job spec from the event file and fails
+   Digger job needs it. It fails unless the run was started by the Digger App's bot
+   (repository variable `DIGGER_APP_BOT`, `<slug>[bot]`; an empty variable fails) or
+   by the owner. It reads the Digger job spec from the event file and fails
    unless the job was requested by the repository owner (`$GITHUB_REPOSITORY_OWNER`),
    the pull request's head repository is this repository, and the spec's commit and
    branch are the pull request's current head SHA and head branch. Missing fields or
@@ -70,8 +72,72 @@ the Digger CLI calls. The GitHub App setup paths are routed only while
 App, then back to `false`. Everything else answers 403 at Cloudflare, not 404: the
 Digger CLI treats a 404 on the policy path as "no policy" and allows the job.
 
+## Create the GitHub App
+
+Not yet run. About five minutes, from the laptop, in the repository root, once the
+backend runs on micro-1. Replace `digger.example.org` with the real hostname.
+
+1. Route the setup paths through the tunnel:
+   `bootstrap/micro-1/run.sh apply -var enable_github_app_setup=true`
+2. `bootstrap/micro-1/vm-env.sh prepare-app` empties `GITHUB_ORG` on the VM and
+   restarts the backend. Digger sends the App manifest to
+   `github.com/organizations/<GITHUB_ORG>/settings/apps/new`, a 404 for a personal
+   account; a `secrets.env` written by an older `vm-env.sh init` holds the owner's
+   login there.
+3. `bootstrap/micro-1/vm-env.sh copy-ui-password`, open
+   `https://digger.example.org/github/setup`, log in as `admin` with the password
+   from the clipboard.
+4. Press **Setup**. GitHub shows "Create GitHub App" for the owner's account, private
+   (only installable on this account). Check the permissions and events below, then
+   create it. GitHub returns to `/github/exchange-code`: "Github app created
+   successfully!". Keep this tab open until step 5 prints `done`: its one-time code
+   cannot be exchanged again.
+5. Select the whole page (Ctrl+A), copy it (Ctrl+C), then run
+   `bootstrap/micro-1/vm-env.sh set-app`. It reads the clipboard, refuses unless all
+   five values (`gh-app-id`, `gh-app-client-id`, `gh-app-client-secret`,
+   `gh-app-key-file Base64 encoded`, `gh-webhook-secret`) are there, sends them to the
+   VM on stdin, writes them into `secrets.env` (mode 600; the previous file stays as
+   `secrets.env.bak-<time>`), restarts the backend and clears the clipboard. GitHub's
+   webhook secret replaces the one `vm-env.sh init` generated. It prints the App id,
+   the install link and the `gh variable set` command for step 8. The restart must
+   come before step 6: the install callback checks GitHub's OAuth code with the App's
+   client id and secret, and the webhooks need the new secret and private key.
+6. Open the install link, `https://github.com/apps/<slug>/installations/new`. Choose
+   the owner's account, **Only select repositories**, this repository only, then
+   install and authorize. GitHub returns to `/github/callback`, which creates the
+   Digger organisation `dggr-def-<8 hex>`.
+7. `bootstrap/micro-1/vm-env.sh install-policy` finds that organisation on the VM
+   (it fails unless exactly one organisation is linked to an installation) and runs
+   `sudo ./install-policy.sh <organisation>` there. It prints the name: not secret,
+   but keep it out of the repository.
+8. `gh variable set DIGGER_APP_BOT --body '<slug>[bot]'`, as printed in step 5. Until
+   it is set, the guard job refuses every Digger run.
+9. Close the setup paths again: `bootstrap/micro-1/run.sh apply`
+10. Check: in the App's settings, **Advanced**, the recent webhook deliveries (the
+    `installation` event) show 200, and
+    `curl -s -o /dev/null -w '%{http_code}\n' https://digger.example.org/github/setup`
+    prints 403.
+
+What the App manifest requests (Digger v0.6.157,
+`backend/controllers/github_setup.go`); the setup page shows it in an editable text
+box before step 4:
+
+- Repository permissions: actions, checks, contents, issues, pull requests,
+  repository hooks (webhooks), statuses and workflows **write**; administration
+  **read**.
+- Organisation permission: members **read** (no effect on a personal account).
+- Events: check run, create, delete, issue comment, issues, status, pull request,
+  pull request review, pull request review comment, pull request review thread,
+  push.
+- OAuth on install (`request_oauth_on_install`) and setup on update; webhook
+  `https://digger.example.org/github/webhook`, callback `/github/callback`, redirect
+  `/github/exchange-code`.
+
 ## Not yet tested live
 
+- The GitHub App procedure above, `vm-env.sh prepare-app`, `set-app` and
+  `install-policy` (tested offline with stubs: `bootstrap/micro-1/vm-env.test.sh`),
+  and the `DIGGER_APP_BOT` check of the guard against a real run.
 - No Digger job has run: the guard job, spec masking, OIDC login and plan comment
   have only run offline (`scripts/digger-guard.test.sh`) or not at all.
 - The OIDC token exchange and S3 access to the state bucket from a runner.
