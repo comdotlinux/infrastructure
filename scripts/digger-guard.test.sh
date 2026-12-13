@@ -71,6 +71,35 @@ export DIGGER_APP_BOT='digger-app-1[bot]'
 unset GITHUB_TRIGGERING_ACTOR; check 1 "triggering actor unset" "$spec" "$same"
 export GITHUB_TRIGGERING_ACTOR='digger-app-1[bot]'
 
+# Run summary for the approver. The single-quoted backticks are literal Markdown.
+# shellcheck disable=SC2016
+{
+export GITHUB_STEP_SUMMARY="$tmp/summary"
+summary_has() { # name fixed-string
+  grep -qF -- "$2" "$GITHUB_STEP_SUMMARY" || { echo "FAIL summary, $1: missing '$2'"; failures=$((failures + 1)); }
+}
+: >"$GITHUB_STEP_SUMMARY"
+check 0 "summary: plan" "$(spec_with '{"commands":["digger plan"],"projectName":"oci"}')" "$same"
+summary_has plan '| Command | `digger plan` |'
+summary_has plan 'Plan: reads only'
+summary_has plan '| Project | `oci` |'
+summary_has plan '| Pull request | #7, branch `feature` |'
+: >"$GITHUB_STEP_SUMMARY"
+check 0 "summary: apply" "$(spec_with '{"commands":["digger apply"],"projectName":"oci"}')" "$same"
+summary_has apply 'Changes real infrastructure'
+: >"$GITHUB_STEP_SUMMARY"
+check 0 "summary: plan and apply" "$(spec_with '{"commands":["digger plan","digger apply"],"projectName":"oci"}')" "$same"
+summary_has "plan and apply" 'Changes real infrastructure'
+: >"$GITHUB_STEP_SUMMARY"
+check 0 "summary: markup in the project name" "$(spec_with '{"commands":["digger plan"],"projectName":"x` | <img src=a>"}')" "$same"
+summary_has markup '| Project | (not shown: unusual characters) |'
+if grep -qF '<img' "$GITHUB_STEP_SUMMARY"; then echo "FAIL summary: markup written"; failures=$((failures + 1)); fi
+: >"$GITHUB_STEP_SUMMARY"
+check 1 "summary: refused job" "$(spec_with '{"commands":["digger plan"]}')" "$fork"
+if [[ -s "$GITHUB_STEP_SUMMARY" ]]; then echo "FAIL summary: written for a refused job"; failures=$((failures + 1)); fi
+unset GITHUB_STEP_SUMMARY
+}
+
 # digger-mask.sh
 check 0 "mask: valid spec" "$spec" "" digger-mask.sh
 for want in "::add-mask::cli:secret-token" "::add-mask::https://digger.example.org" \

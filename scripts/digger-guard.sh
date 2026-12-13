@@ -16,6 +16,9 @@
 #                            `<slug>[bot]`; the backend dispatches runs as that bot
 #   GH_TOKEN                 the job's own github.token, read access to pull requests
 #   GITHUB_API_URL           optional, defaults to https://api.github.com
+#   GITHUB_STEP_SUMMARY      optional (set by GitHub Actions): an allowed job is described
+#                            there, so the owner reads what the job is on the run page
+#                            before approving the `production` environment
 #
 # Spec fields used (Digger v0.6.157, libs/spec/models.go and libs/scheduler/json_models.go):
 #   .vcs.repo_full_name        VcsSpec.RepoFullname
@@ -24,6 +27,7 @@
 #                              author of the `digger` comment; empty for jobs without a
 #                              GitHub user (for example drift runs)
 #   .job.commit, .job.branch   JobJson.Commit / Branch: head SHA and head ref of the PR
+#   .job.commands, .job.projectName   shown in the summary; these are what the CLI runs
 set -euo pipefail
 
 fail() { echo "digger-guard: $*" >&2; exit 1; }
@@ -85,3 +89,29 @@ head_ref=$(jq -er '.head.ref | strings' <<<"$pr_json") \
   || fail "spec branch '$branch' is not the head branch '$head_ref' of pull request #$pr"
 
 echo "digger-guard: pull request #$pr ($head_ref at $head_sha) requested by $requester, allowed"
+
+# Summary for the approver. Values from the spec go into Markdown on a public page:
+# anything outside a plain character set is not shown.
+# shellcheck disable=SC2016 # literal backticks: Markdown code spans
+plain() { if [[ $1 =~ ^[A-Za-z0-9._/,\ -]+$ ]]; then printf '`%s`' "$1"; else printf '(not shown: unusual characters)'; fi; }
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  commands=$(jq -r '.job.commands // [] | map(strings) | join(", ")' <<<"$spec")
+  project=$(jq -r '.job.projectName // "" | strings' <<<"$spec")
+  # Only an exact `digger plan` is read-only; every other command is treated as a change.
+  if [[ "$commands" == "digger plan" ]]; then effect="Plan: reads only, changes nothing"
+  else effect="**Changes real infrastructure** (not a plain plan)"; fi
+  {
+    echo "### Digger job checked by the guard"
+    echo
+    echo "| | |"
+    echo "|---|---|"
+    echo "| Command | $(plain "$commands") |"
+    echo "| Effect | $effect |"
+    echo "| Project | $(plain "$project") |"
+    echo "| Pull request | #$pr, branch $(plain "$head_ref") |"
+    echo "| Commit | $(plain "$head_sha") |"
+    echo "| Requested by | $(plain "$requester") |"
+    echo
+    echo "Approving the \`production\` environment lets this job use the pipeline secrets."
+  } >>"$GITHUB_STEP_SUMMARY"
+fi
