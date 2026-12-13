@@ -158,7 +158,7 @@ or GitHub secrets.
    unchanged. It fails unless:
    - the file is printable ASCII and newlines only (YAML also breaks lines at CR,
      NEL, LS and PS);
-   - each line, reduced to its indentation, `- ` and key, gives exactly the layout
+   - each line, reduced to its indentation, list dash and key, gives exactly the layout
      k3s writes: `clientaccess.WriteClientKubeConfig` in
      `pkg/clientaccess/kubeconfig.go` (k3s v1.37.3+k3s1), through client-go's
      `clientcmd.WriteToFile`, with one cluster, one context and one user;
