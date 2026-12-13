@@ -1,0 +1,77 @@
+# Digger backend on micro-1 (1 GB RAM, x86_64). Start with:
+#   docker compose --env-file secrets.env up -d
+# secrets.env is filled by the owner on the VM (see secrets.env.example) and never
+# leaves it. No port is published: cloudflared reaches the backend on the compose
+# network and connects outbound to Cloudflare.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: digger
+      POSTGRES_DB: digger
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in secrets.env}
+    # Sized for a 1 GB host that also runs the backend and cloudflared.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=32MB
+      - -c
+      - effective_cache_size=96MB
+      - -c
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=16MB
+      - -c
+      - max_connections=20
+      - -c
+      - wal_buffers=1MB
+    volumes:
+      # PostgreSQL 18 images keep data under /var/lib/postgresql/18/docker.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U digger -d digger"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 192m
+    logging: *logging
+
+  web:
+    image: ghcr.io/diggerhq/digger_backend:v0.6.157
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file: secrets.env
+    environment:
+      PUBLIC_BASE_URL: https://${DIGGER_HOSTNAME:?set DIGGER_HOSTNAME in secrets.env}
+      INTERNAL_BASE_URL: http://web:3000
+      # Hex password (openssl rand -hex 32) so it needs no URL escaping.
+      DATABASE_URL: postgres://digger:${POSTGRES_PASSWORD}@postgres:5432/digger?sslmode=disable
+      HTTP_BASIC_AUTH: "1"
+      ALLOW_DIRTY: "false"
+    mem_limit: 384m
+    logging: *logging
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.0
+    restart: unless-stopped
+    # --post-quantum: post-quantum key agreement only, no fallback.
+    command: ["tunnel", "--no-autoupdate", "run", "--post-quantum"]
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in secrets.env}
+    depends_on:
+      - web
+    mem_limit: 128m
+    logging: *logging
+
+volumes:
+  pgdata:
