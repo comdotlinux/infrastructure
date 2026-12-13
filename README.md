@@ -6,21 +6,22 @@ Personal infrastructure on the Oracle Cloud **Always Free** tier, declared in
 [authentik](https://goauthentik.io) identity provider on single-node k3s, with its
 PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 
-> **Status: work in progress.** Milestone 1 (the pipeline) is being built. The
-> table below says what exists and what is still a plan. Nothing listed as
-> "planned" works yet.
+> **Status: work in progress.** Milestone 1 (the pipeline) has run: a pull request
+> was planned and applied through Digger with no changes (2026-12-13). The table
+> below says what has run and what is still a plan. Nothing listed as "planned"
+> works yet.
 
-| Part                                                                           | Status                                                                                                      |
-| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| Repository, CI lint and secret scan (`ci.yml`)                                 | built                                                                                                       |
-| Digger workflow, guard job, spec masking, OPA access policy, OIDC login script | written, not yet run                                                                                        |
-| Approval timeout: cancels Digger runs waiting over 60 minutes                  | written, tested with stubs; not yet run                                                                     |
-| `bootstrap/state`: state bucket, S3 key user, OIDC trust                       | applied; token exchange and S3 access not yet tested                                                        |
-| `bootstrap/state`: Oracle Vault secret store, vault quota                      | applied; holds no secrets yet                                                                               |
-| `bootstrap/state/github-env.sh`: sets and rotates the pipeline secrets         | written, tested with stubs; not yet run, so `production` holds no secrets                                   |
-| `bootstrap/micro-1`: tunnel, DNS, Digger backend on Docker Compose             | written, not yet applied                                                                                    |
-| `stacks/oci`: existing VMs, network, quotas, budget                            | imported into the remote state from the laptop; plan shows no changes. Not yet planned through the pipeline |
-| k3s, CloudNativePG, authentik, Google sign-in (milestone 2)                    | planned                                                                                                     |
+| Part                                                                           | Status                                                                                                                                           |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Repository, CI lint and secret scan (`ci.yml`)                                 | built                                                                                                                                            |
+| Digger workflow, guard job, spec masking, OPA access policy, OIDC login script | run: plan and apply on a pull request; guard refused outsiders and forks. Not yet seen: OPA policy refusing a non-owner, the guard's run summary |
+| Approval timeout: cancels Digger runs waiting over 60 minutes                  | written, tested with stubs; not yet run                                                                                                          |
+| `bootstrap/state`: state bucket, S3 key user, OIDC trust                       | applied; OIDC login and state access used by pipeline plan and apply                                                                             |
+| `bootstrap/state`: Oracle Vault secret store, vault quota                      | applied; holds no secrets yet                                                                                                                    |
+| `bootstrap/state/github-env.sh`: sets and rotates the pipeline secrets         | `push` run: `production` holds 13 secrets. `rotate-*` not yet run                                                                                |
+| `bootstrap/micro-1`: tunnel, DNS, Digger backend on Docker Compose             | applied; backend receives webhooks through the tunnel                                                                                            |
+| `stacks/oci`: existing VMs, network, quotas, budget                            | imported from the laptop; planned and applied through the pipeline, no changes                                                                   |
+| k3s, CloudNativePG, authentik, Google sign-in (milestone 2)                    | planned                                                                                                                                          |
 
 ## Architecture
 
@@ -116,7 +117,8 @@ the default branch (started by the Digger App's bot, owner only, no forks, pull
 request head only), the `production`
 environment with the owner's approval, masking of the Digger job spec, an OPA access
 policy on the Digger backend, and an OIDC trust in OCI bound to this repository and
-environment. Details and what is still untested: [docs/pipeline.md](docs/pipeline.md).
+environment. Details, test results and what is not yet tested:
+[docs/pipeline.md](docs/pipeline.md).
 
 ## Repository security
 
@@ -142,7 +144,8 @@ Built (in this repository, checked on every pull request):
 - **Accepted risk, cost guards**: the pipeline's credentials can update the quota
   policies and the budget (not delete them). The barrier is the owner's plan review
   and approval click on the `production` environment.
-- **Least-privilege OCI access** (applied, not yet exercised): the CI service user can
+- **Least-privilege OCI access** (applied; used by plan and apply, limits not yet
+  tested): the CI service user can
   read and update the resources of `stacks/oci` and cannot create or delete them;
   it can manage secrets only in the one vault, with its one key; it cannot hold API
   keys, auth tokens or passwords. The state key holder can only

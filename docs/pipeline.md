@@ -2,7 +2,9 @@
 
 Digger plans and applies the stacks under `stacks/` through pull requests. The
 Digger backend runs on micro-1 (`bootstrap/micro-1`); GitHub Actions hosted runners
-run `tofu plan` and `tofu apply`. Status: written, not yet run.
+run `tofu plan` and `tofu apply`. Status: a pull request was planned and applied
+through Digger on 2026-12-13, with no changes. What has run and what has not:
+[Tested live](#tested-live).
 
 ## Flow
 
@@ -29,8 +31,10 @@ is mergeable and not diverged, no apply after merge, no draft pull requests.
 Plans and applies run with `-concise`, so the public job log has no
 "Refreshing state... [id=...]" line per resource. Known exception: the plan comment
 shows the provider-computed `id` (an OCID) of each resource that the plan changes.
-`-concise` for apply is not yet verified on a real run; the logs of earlier apply
-runs already contain those lines with resource ids.
+The first apply ran without `-concise` and its log printed `Refreshing state` lines
+with resource OCIDs; the logs of that run were deleted and `-concise` was added to
+apply afterwards (`TF_CLI_ARGS_apply`). `-concise` on apply is not yet seen on a
+real run.
 
 ## Guards, in order
 
@@ -103,8 +107,8 @@ Digger CLI treats a 404 on the policy path as "no policy" and allows the job.
 
 ## Create the GitHub App
 
-Not yet run. About five minutes, from the laptop, in the repository root, once the
-backend runs on micro-1. Replace `digger.example.org` with the real hostname.
+Run on 2026-12-13. About five minutes, from the laptop, in the repository root,
+once the backend runs on micro-1. Replace `digger.example.org` with the real hostname.
 
 1. Route the setup paths through the tunnel:
    `bootstrap/micro-1/run.sh apply -var enable_github_app_setup=true`
@@ -162,20 +166,44 @@ box before step 4:
   `https://digger.example.org/github/webhook`, callback `/github/callback`, redirect
   `/github/exchange-code`.
 
-## Not yet tested live
+## Tested live
 
-- The GitHub App procedure above, `vm-env.sh prepare-app`, `set-app` and
-  `install-policy` (tested offline with stubs: `bootstrap/micro-1/vm-env.test.sh`),
-  and the `DIGGER_APP_BOT` check of the guard against a real run.
-- No Digger job has run: the guard job, spec masking, OIDC login and plan comment
-  have only run offline (`scripts/digger-guard.test.sh`) or not at all.
-- The approval timeout: listing a run that waits for the `production` approval
-  with status `waiting`, and cancelling it with the workflow token.
-- The OIDC token exchange and S3 access to the state bucket from a runner.
-- The OPA access policy on the backend; micro-1 is not yet applied.
-- The guard test with dummy secrets (a fork pull request and an outside commenter).
-  Its result will be recorded here.
-- The least-privilege OCI access of the CI service user (applied, not exercised): it
-  can read and update the resources of `stacks/oci` and cannot create or delete
-  them; it can manage secrets only in the one vault, with its one key; it cannot
-  hold API keys, auth tokens or passwords.
+Run on 2026-12-13:
+
+- The GitHub App procedure above: App created and installed, webhooks reach the
+  Digger backend through the tunnel, setup paths closed again (403).
+- Guard test, before any secret was in the `production` environment:
+  - The owner's comment on the owner's pull request passes the guard and waits for
+    approval.
+  - A comment by a user without write access is refused by the guard (requester
+    check); the Digger job is skipped.
+  - That user's comment on a fork pull request is refused.
+  - The owner's comment on a fork pull request is refused (fork check).
+- Finding: the Digger backend starts the workflow for anyone, outsiders and forks
+  included; Digger cannot enforce owner-only. Only the guard job and the
+  `production` approval stop such runs. An outsider's comment can also take the
+  pull request lock; `digger unlock` by the owner releases it.
+- `github-env.sh push`: 13 secrets in the `production` environment.
+- OIDC login from the workflow to OCI. The repository uses GitHub's immutable OIDC
+  subject format, and the OCI trust rule matches that subject.
+- OPA access policy installed on the backend (it needs `import rego.v1`); the owner
+  is allowed.
+- `digger plan` on a pull request: plan comment posted, no changes. The plan log
+  has no OCIDs and no IPs, and the job token is masked.
+- `digger apply` on that pull request after the owner's approval: "Apply complete!
+  Resources: 0 added, 0 changed, 0 destroyed." The pull request was then merged.
+- Finding: the backend hostname must be in a zone with Bot Fight Mode off (see
+  above).
+
+Not yet tested live:
+
+- The OPA access policy refusing a non-owner: the guard stops them first.
+- The guard's run summary for the approver (`$GITHUB_STEP_SUMMARY`).
+- `-concise` on apply.
+- The approval timeout: not yet seen cancelling a waiting run. Unknown: whether a
+  run held for approval lists as `waiting` to the API, whether the workflow token
+  can cancel it, and whether a cancel leaves the Digger lock held.
+- `github-env.sh rotate-*`.
+- The least-privilege OCI access of the CI service user beyond plan and apply: that
+  it cannot create or delete the resources of `stacks/oci`, manage secrets outside
+  the one vault, or hold API keys, auth tokens or passwords.
