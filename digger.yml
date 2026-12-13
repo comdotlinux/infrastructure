@@ -1,0 +1,11 @@
+# Digger configuration (v0.6.157). Only stacks/ are run by the pipeline; bootstrap/
+# is applied from the owner's laptop.
+pr_locks: true
+apply_after_merge: false
+allow_draft_prs: false
+
+projects:
+  - name: oci
+    dir: stacks/oci
+    opentofu: true
+    apply_requirements: [mergeable, undiverged]

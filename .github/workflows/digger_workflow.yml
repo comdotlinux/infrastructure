@@ -1,0 +1,77 @@
+# Digger plan/apply jobs. The Digger backend starts this workflow with
+# workflow_dispatch; only accounts with write access can do that.
+#
+# Guards, in order:
+#   1. `environment: production` holds every secret and has a required reviewer, so
+#      GitHub waits for the owner's approval before the job starts.
+#   2. scripts/digger-guard.sh (from main, not from the pull request) refuses fork
+#      pull requests. Its step has no secret in its environment.
+#   3. The Digger CLI checks the backend's OPA access policy (owner login only).
+#   4. OCI accepts the OIDC token only for repo:<this repo>:environment:production.
+name: Digger Workflow
+
+on:
+  workflow_dispatch:
+    inputs:
+      spec:
+        required: true
+      run_name:
+        required: false
+
+run-name: "${{ inputs.run_name }}"
+
+permissions: {}
+
+jobs:
+  digger-job:
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions:
+      contents: write # Digger merges pull requests
+      actions: write # plan persistence as artifacts
+      id-token: write # GitHub OIDC token for OCI
+      pull-requests: write # plan and apply comments
+      issues: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Guard - refuse fork pull requests
+        run: scripts/digger-guard.sh
+        env:
+          DIGGER_SPEC: ${{ inputs.spec }}
+          GH_TOKEN: ${{ github.token }}
+
+      - name: OCI login (GitHub OIDC to session token)
+        run: scripts/oci-oidc-login.sh
+        env:
+          OCI_DOMAIN_URL: ${{ secrets.OCI_DOMAIN_URL }}
+          OCI_CLIENT_ID: ${{ secrets.OCI_CLIENT_ID }}
+          OCI_CLIENT_SECRET: ${{ secrets.OCI_CLIENT_SECRET }}
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+
+      - name: Digger
+        uses: diggerhq/digger@46af362b7c55047899dfa0cbc29f746d29f3daf0 # v0.6.157
+        with:
+          digger-spec: ${{ inputs.spec }}
+          # Pinned by SHA, so the CLI version cannot be derived from the ref.
+          digger-version: v0.6.157
+          setup-opentofu: true
+          opentofu-version: 1.13.10
+        env:
+          GITHUB_CONTEXT: ${{ toJson(github) }}
+          GITHUB_TOKEN: ${{ github.token }}
+          # State backend: OCI Object Storage through the S3-compatible API.
+          AWS_ACCESS_KEY_ID: ${{ secrets.STATE_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.STATE_S3_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.OCI_REGION }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.STATE_S3_ENDPOINT }}
+          TF_CLI_ARGS_init: -backend-config=bucket=${{ secrets.STATE_BUCKET }}
+          # Stack variables, all `sensitive` in the code.
+          TF_VAR_state_passphrase: ${{ secrets.STATE_PASSPHRASE }}
+          TF_VAR_region: ${{ secrets.OCI_REGION }}
+          TF_VAR_tenancy_ocid: ${{ secrets.OCI_TENANCY_OCID }}
+          TF_VAR_arm_availability_domain: ${{ secrets.ARM_AVAILABILITY_DOMAIN }}
+          TF_VAR_micro_availability_domain: ${{ secrets.MICRO_AVAILABILITY_DOMAIN }}
+          TF_VAR_budget_alert_email: ${{ secrets.BUDGET_ALERT_EMAIL }}
