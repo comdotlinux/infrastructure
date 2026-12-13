@@ -172,7 +172,8 @@ Built (in this repository, checked on every pull request):
 - **Least-privilege OCI access** (applied; used by plan and apply, limits not yet
   tested): the CI service user can
   read and update the resources of `stacks/oci` and cannot create or delete them;
-  it can manage secrets only in the one vault, with its one key; it cannot hold API
+  it can manage secrets only in the one vault, with its one key, and none named
+  `authentik-*`; it cannot hold API
   keys, auth tokens or passwords. The state key holder can only
   read and write objects in the state bucket and cannot delete old state versions.
 

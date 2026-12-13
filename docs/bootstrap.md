@@ -361,6 +361,7 @@ Secret; `stacks/authentik` uses it and never creates it.
 | `authentik-secret-key`  | `AUTHENTIK_SECRET_KEY`              | `authentik-secret-key`                  | `openssl rand 60` on the laptop, once      | kept        |
 | `authentik-db-owner`    | `password`                          | `authentik-db-owner-password`           | `openssl rand -base64 32` on the laptop    | kept        |
 | `authentik-bootstrap`   | `AUTHENTIK_BOOTSTRAP_PASSWORD_HASH` | `authentik-bootstrap-password-hash`     | the owner's password, hashed on the laptop | kept        |
+| none (Vault only)       |                                     | `authentik-admin-password`              | typed by the owner at the prompt           | kept        |
 
 `authentik-db-owner` is of type `kubernetes.io/basic-auth`; its other key, `username`,
 is always `authentik` and has no Vault copy. CloudNativePG sets the database owner's
@@ -378,16 +379,21 @@ Where each value is made, so that it passes through the fewest places:
   the same value. Made on arm-1, they would pass through the same three places, but
   the Vault copy would depend on reading them back from arm-1; made on the laptop, the
   Vault holds a value before arm-1 does.
-- **The akadmin password hash**: while the Vault has no
-  `authentik-bootstrap-password-hash`, the script asks for the password twice at a
-  prompt that does not echo. The password goes on stdin to `python3` on the laptop,
-  which writes the hash in Django's format: `pbkdf2_sha256`, 1 000 000 iterations, a
-  22-character salt from `[A-Za-z0-9]`. These are the defaults of Django 5.2, which
-  authentik 2026.11 uses; authentik refuses a bootstrap hash with other parameters
-  ("Password hashes", authentik docs). The password itself goes nowhere: not to arm-1,
-  not to the Vault, not to a file. authentik reads the hash on its first start only,
-  and once akadmin has a usable password its initial-setup flow refuses everyone
-  (policy `default-oobe-password-usable` in `blueprints/default/flow-oobe.yaml`).
+- **The akadmin password and its hash**: while the Vault has no
+  `authentik-admin-password`, the script asks for the password twice at a prompt that
+  does not echo, and writes it to the Vault like the other values (JSON on stdin). On
+  later runs it reads the password from the Vault and asks nothing. While the Vault
+  has no `authentik-bootstrap-password-hash`, the password goes on stdin to `python3`
+  on the laptop, which writes the hash in Django's format: `pbkdf2_sha256`, 1 000 000
+  iterations, a 22-character salt from `[A-Za-z0-9]`. These are the defaults of Django
+  5.2, which authentik 2026.11 uses; authentik refuses a bootstrap hash with other
+  parameters ("Password hashes", authentik docs). The password never reaches arm-1,
+  an argument list, the shell history, a file or OpenTofu; arm-1 gets only the hash.
+  authentik applies the hash only before setup is done, and once akadmin has a
+  usable password its initial-setup flow refuses everyone (policy
+  `default-oobe-password-usable` in `blueprints/default/flow-oobe.yaml`). A Vault
+  that already holds the hash but not the password (from an earlier version of the
+  script) gets the password at the next run; type authentik's current one.
 
 A "kept" Secret that already exists on arm-1 must hold its Vault value; if one
 differs, the script stops before it writes anything to arm-1 and names the Secret.
@@ -406,7 +412,11 @@ Two more subcommands use the Vault copies:
   Vault copy only. It reads nothing from OpenTofu state and asks for no password.
 - `vm-env.sh check`: compares each Secret value on arm-1 with its Vault copy by
   SHA-256 and prints one line per Vault name: `match`, `mismatch`, `no Vault copy` or
-  `no working copy`. It never prints a value or a hash; it exits 1 unless all match.
+  `no working copy`. The akadmin password has no working copy: its line says whether
+  it still matches the bootstrap hash in the Vault (PBKDF2, on the laptop); after a
+  password change in authentik it differs, which is expected. It never prints a value
+  or a hash; it exits 1 unless all nine Secret values match and the password has a
+  Vault copy.
 
 ### Steps for authentik, in order
 
@@ -421,7 +431,7 @@ bootstrap/arm-1/run.sh plan -out=authentik.tfplan   # expected: 3 to add, 0 to c
 bootstrap/arm-1/run.sh apply authentik.tfplan
 ~/.local/bin/oci session authenticate               # profile DEFAULT; lasts about an hour
 bootstrap/arm-1/vm-env.sh authentik-secrets         # asks for the akadmin password twice
-bootstrap/arm-1/vm-env.sh check                     # nine lines, all "match"
+bootstrap/arm-1/vm-env.sh check                     # nine "match", then the akadmin password line
 bootstrap/arm-1/vm-env.sh status                    # lists the six Secret names
 ```
 

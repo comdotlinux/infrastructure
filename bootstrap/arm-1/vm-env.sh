@@ -68,6 +68,7 @@ $script")" "$@"
 # "state": read from OpenTofu state on every run and replaced; "once": made on the
 # laptop the first time, then read back from the Vault and never replaced. Every value
 # of namespace authentik's Secrets has a Vault copy, except the fixed database user name.
+# The akadmin password itself is only in the Vault ($admin_pw), never on arm-1.
 vault_items='authentik-tunnel-token cloudflared-authentik Opaque token state
 authentik-base-url authentik-env Opaque AUTHENTIK_WEB__BASE_URL state
 authentik-backup-s3-access-key-id backup-s3 Opaque ACCESS_KEY_ID state
@@ -83,6 +84,7 @@ while read -r name secret type key source; do
   names+=("$name")
   secret_of[$name]=$secret type_of[$name]=$type key_of[$name]=$key source_of[$name]=$source
 done <<<"$vault_items"
+admin_pw=authentik-admin-password
 
 # The owner's OCI CLI with the session from `oci session authenticate`.
 oci="${OCI_CLI:-$HOME/.local/bin/oci}" # the test points this at a stub
@@ -115,10 +117,11 @@ vault_get() {
   "$oci" secrets secret-bundle get --secret-id "$id" --query 'data."secret-bundle-content".content' \
     --raw-output </dev/null | base64 -d
 }
-# vault_put <name> <value>: creates the secret, or adds a version if the value changed.
-# The value reaches the CLI as JSON on stdin (--from-json), never as an argument.
+# vault_put <name> <value> [description]: creates the secret, or adds a version if the
+# value changed. The value reaches the CLI as JSON on stdin (--from-json), never as an
+# argument.
 vault_put() {
-  local name=$1 id old
+  local name=$1 id old desc=${3:-"${secret_of[$1]:-}/${key_of[$1]:-} in namespace authentik on arm-1, bootstrap/arm-1/vm-env.sh"}
   id=$(vault_id "$name")
   if [[ -n $id ]]; then
     old=$(vault_get "$name") || die "cannot read the Vault copy $name"
@@ -131,7 +134,7 @@ vault_put() {
     printf '{"secretContentContent": "%s"}' "$(printf '%s' "$2" | base64 -w0)" |
       "$oci" vault secret create-base64 --compartment-id "$vault_compartment" --vault-id "$vault" \
         --key-id "$vault_key" --secret-name "$name" --wait-for-state ACTIVE --from-json file:///dev/stdin \
-        --description "${secret_of[$name]}/${key_of[$name]} in namespace authentik on arm-1, bootstrap/arm-1/vm-env.sh" \
+        --description "$desc" \
         >/dev/null || die "cannot create $name"
     echo "Vault $name: created"
   fi
@@ -338,15 +341,21 @@ fi'
   authentik-secrets)
     # Every value of the authentik Secrets gets its Oracle Vault copy first, then goes to
     # arm-1. Values from OpenTofu state are read again on every run (a changed one becomes
-    # a new Vault version); the secret key, the database password and the akadmin
-    # password hash are made here the first time and read back from the Vault afterwards.
+    # a new Vault version); the secret key, the database password, the akadmin password
+    # and its hash are made here the first time and read back from the Vault afterwards.
+    # The password goes only to the Vault; arm-1 gets the hash.
     vault_open
     declare -A val
     for name in authentik-secret-key authentik-db-owner-password authentik-bootstrap-password-hash; do
       [[ -n $(vault_id "$name") ]] || continue
       val[$name]=$(vault_get "$name") || die "cannot read the Vault copy $name"
     done
-    if [[ -z ${val[authentik-bootstrap-password-hash]:-} ]]; then
+    password='' new_password=''
+    if [[ -n $(vault_id "$admin_pw") ]]; then
+      password=$(vault_get "$admin_pw") || die "cannot read the Vault copy $admin_pw"
+    else
+      # First run, or a hash from before the password had a Vault copy: then type the
+      # current akadmin password (authentik's, which may differ from the first one).
       IFS= read -rs -p "Password for akadmin (not shown): " password
       echo >&2
       IFS= read -rs -p "Again: " again
@@ -354,6 +363,9 @@ fi'
       [[ -n $password ]] || die "empty password"
       [[ $password == "$again" ]] || die "the passwords differ"
       unset again
+      new_password=$password
+    fi
+    if [[ -z ${val[authentik-bootstrap-password-hash]:-} ]]; then
       # Django 5.2 (authentik 2026.11) default: pbkdf2_sha256, 1000000 iterations, a salt
       # of 22 characters from [A-Za-z0-9]. The password reaches python3 on stdin.
       # shellcheck disable=SC2016 # Python source, nothing for the shell to expand
@@ -362,8 +374,8 @@ pw = sys.stdin.buffer.read()
 salt = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(22))
 digest = base64.b64encode(hashlib.pbkdf2_hmac("sha256", pw, salt.encode(), 1000000)).decode()
 print("pbkdf2_sha256$1000000$" + salt + "$" + digest)')
-      unset password
     fi
+    unset password
     [[ -n ${val[authentik-secret-key]:-} ]] || val[authentik-secret-key]=$(openssl rand 60 | base64 -w0)
     [[ -n ${val[authentik-db-owner-password]:-} ]] || val[authentik-db-owner-password]=$(openssl rand -base64 32)
     [[ ${TF_VAR_auth_hostname:-} =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] ||
@@ -374,6 +386,9 @@ print("pbkdf2_sha256$1000000$" + salt + "$" + digest)')
       val[authentik-backup-s3-${o//_/-}]=$("$state_run" output -raw "backup_s3_$o") || die "no backup_s3_$o in bootstrap/state"
     done
     for name in "${names[@]}"; do valid "$name" "${val[$name]:-}"; done
+    [[ -z $new_password ]] ||
+      vault_put "$admin_pw" "$new_password" "akadmin password of authentik on arm-1; only in the Vault, bootstrap/arm-1/vm-env.sh"
+    unset new_password
     for name in "${names[@]}"; do vault_put "$name" "${val[$name]}"; done
     vm_write | remote "$write_script"
     ;;
@@ -417,6 +432,29 @@ done'
       [[ $result == match ]] || bad=1
       echo "$name: $result"
     done
+    # The akadmin password has no working copy: compare it with the bootstrap hash in the
+    # Vault (PBKDF2 on the laptop). A difference is normal after a change in authentik.
+    if [[ -z $(vault_id "$admin_pw") ]]; then
+      result="no Vault copy"
+      bad=1
+    elif [[ -z $(vault_id authentik-bootstrap-password-hash) ]]; then
+      result="Vault only; no bootstrap hash to compare"
+    else
+      # shellcheck disable=SC2016 # Python source, nothing for the shell to expand
+      result=$({
+        vault_get authentik-bootstrap-password-hash
+        echo
+        vault_get "$admin_pw"
+      } | python3 -I -c 'import base64, hashlib, hmac, sys
+encoded, pw = sys.stdin.buffer.read().split(b"\n", 1)
+algo, n, salt, digest = encoded.decode().split("$")
+ok = algo == "pbkdf2_sha256" and hmac.compare_digest(
+    base64.b64encode(hashlib.pbkdf2_hmac("sha256", pw, salt.encode(), int(n))).decode(), digest)
+print("Vault only; matches the bootstrap hash" if ok else
+      "Vault only; differs from the bootstrap hash (normal after a change in authentik)")') ||
+        die "cannot compare $admin_pw with the bootstrap hash"
+    fi
+    echo "$admin_pw: $result"
     exit "$bad"
     ;;
   status)

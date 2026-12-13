@@ -288,4 +288,4 @@ Not yet tested live:
   ([platform.md](platform.md#not-yet-tested)).
 - The least-privilege OCI access of the CI service user beyond plan and apply: that
   it cannot create or delete the resources of `stacks/oci`, manage secrets outside
-  the one vault, or hold API keys, auth tokens or passwords.
+  the one vault or named `authentik-*`, or hold API keys, auth tokens or passwords.

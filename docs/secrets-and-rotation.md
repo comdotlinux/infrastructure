@@ -227,6 +227,7 @@ from `authentik-db-owner`; the superuser Secret is disabled.
 | `authentik-secret-key`  | `AUTHENTIK_SECRET_KEY`              | `openssl rand 60` on the laptop           | `authentik-secret-key`                  | authentik server and worker |
 | `authentik-db-owner`    | `password`                          | `openssl rand -base64 32` on the laptop   | `authentik-db-owner-password`           | authentik, CloudNativePG    |
 | `authentik-bootstrap`   | `AUTHENTIK_BOOTSTRAP_PASSWORD_HASH` | hash of the owner's password, on laptop   | `authentik-bootstrap-password-hash`     | authentik, first start only |
+| none (Vault only)       | akadmin password                    | the owner, at the `vm-env.sh` prompt      | `authentik-admin-password`              | the owner                   |
 
 Anyone with root on arm-1 (the owner, and the CI key: see
 [arm-1 CI access](#arm-1-ci-access)) can read the Secrets. The Vault copies can be read
@@ -234,15 +235,15 @@ by the owner's OCI session and by the CI user (see [Oracle Vault](#oracle-vault)
 The tunnel token and the backup key were in the laptop's encrypted local state before
 they had a Vault copy; they stay there too.
 
-The akadmin password itself has no Vault copy: it lives in the owner's password
-manager, and the cluster and the Vault hold only its hash.
+The akadmin password itself is in the Vault (`authentik-admin-password`) and in the
+owner's password manager, never on arm-1: the cluster holds only its hash.
 
 ### Rotation for authentik
 
 Each recipe updates the Vault copy in the same step as the working copy:
 `vm-env.sh authentik-secrets` adds a Vault version for every changed value before it
 writes anything to arm-1. Afterwards `bootstrap/arm-1/vm-env.sh check` must print nine
-`match` lines.
+`match` lines and a line for the akadmin password.
 
 - **Backup S3 key, with two keys overlapping** (Oracle allows two Customer Secret Keys
   per user): `bootstrap/state/run.sh state rm
@@ -271,7 +272,11 @@ writes anything to arm-1. Afterwards `bootstrap/arm-1/vm-env.sh check` must prin
   release-1.31). Then `sudo k3s kubectl -n authentik rollout restart deployment
   authentik-server authentik-worker`. authentik cannot reach the database between the
   password change and the restart. Not yet performed.
-- **akadmin password**: change it in authentik and in the password manager. The hash
+- **akadmin password**: change it in authentik (user interface, Settings, Change
+  password), in the password manager, and in the Vault: a new version of
+  `authentik-admin-password`, typed at the prompt as in
+  [Writing a new version](#writing-a-new-version). `vm-env.sh check` then reports the
+  password as different from the bootstrap hash, which is expected. The hash
   in `authentik-bootstrap` and its Vault copy then describe the first password only.
   Both stay: `stacks/authentik` requires the Secret, so authentik never starts
   without a bootstrap password and an open initial setup. authentik applies the hash
@@ -285,7 +290,7 @@ The vault from `bootstrap/state`: a shared vault (`DEFAULT` type) with a
 software-protected AES-256 master key, both free. The plan fails if either changes to
 a paid type, and the quota `no-private-vault` forbids paid Virtual Private Vaults.
 Applied; empty until `vm-env.sh authentik-secrets` first runs (not yet run). After that
-run it holds the nine authentik secrets above.
+run it holds the ten authentik secrets above.
 
 - Values that must not be in any OpenTofu state are written from the laptop with the
   owner's OCI CLI session, as `vm-env.sh` does for authentik.
@@ -301,8 +306,8 @@ Oracle's [Always Free resources](https://docs.oracle.com/en-us/iaas/Content/Free
 page, section Vault: "All master encryption keys protected by software are free", "150
 total Always Free secrets (across any number of vaults)" and "40 secret versions of
 any given secret (including up to 20 in some form of active use and 20 pending
-deletion)". Virtual private vaults are not included. Step 4 of milestone 2 adds 9
-secrets, 9 of 150. Each rotation adds one version of the secrets it changes; a secret
+deletion)". Virtual private vaults are not included. Step 4 of milestone 2 adds 10
+secrets, 10 of 150. Each rotation adds one version of the secrets it changes; a secret
 near 20 versions needs its old versions scheduled for deletion first.
 
 ### Names
@@ -319,11 +324,20 @@ and descriptions hold no values or identifiers.
   owner's user administers the tenancy, so creating, updating and reading secrets
   needs no new policy.
 - **The CI user** (`github-ci` policy): `use vaults` and `use keys` on this vault and
-  key, `manage secrets` and `read secret-bundles` in this vault. That lets every
-  Digger job read, change and schedule the deletion of every secret here, including
-  the authentik copies, although no pipeline needs them. The rights stay as they are
-  until the owner decides; a `target.secret.name` condition (Oracle's Vault policy
-  reference) could narrow them.
+  key, `inspect secrets` in this vault (names and metadata, no content), and
+  `manage secrets` and `read secret-bundles` in this vault for every secret whose name
+  does not start with `authentik-`
+  (`target.secret.name != /authentik-*/`; the variable from
+  [Vault policy reference](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/keypolicyreference.htm),
+  the pattern syntax from
+  [Policy Syntax](https://docs.oracle.com/en-us/iaas/Content/Identity/Concepts/policysyntax.htm)).
+  So no Digger job can read, change or schedule the deletion of an authentik copy. No
+  pipeline reads the Vault yet. A request that carries no secret name fails the
+  condition and is declined ("Variables Not Applicable to a Request Result in a
+  Declined Request", same page); listing works through `inspect secrets`. Not yet
+  tested: that Oracle evaluates `!=` against a pattern as written, and whether
+  `CreateSecret` carries `target.secret.name` (if not, CI cannot create secrets until
+  the policy grants it separately).
 
 ### Reading a secret
 

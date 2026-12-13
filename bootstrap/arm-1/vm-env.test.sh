@@ -408,7 +408,13 @@ assert base64.b64decode(digest) == hashlib.pbkdf2_hmac("sha256", pw, salt.encode
   fail "password hash is not pbkdf2_sha256 with 1000000 iterations of this password"
 grep -q 'apply --server-side' "$log/k3s.args" || fail "kubectl apply is not server-side (it would copy values into an annotation)"
 grep -q -- '--from-literal' "$log/k3s.args" && fail "kubectl got a value on its command line"
-[[ $(grep -c -- '--from-json file:///dev/stdin' "$log/oci.args") == 9 ]] || fail "not every Vault write read its value from stdin"
+[[ $(grep -c -- '--from-json file:///dev/stdin' "$log/oci.args") == 10 ]] || fail "not every Vault write read its value from stdin"
+# The akadmin password: in the Vault only, never on arm-1.
+[[ $(versions authentik-admin-password) == 1 && $(vault authentik-admin-password) == "$password" ]] ||
+  fail "akadmin password not in the Vault"
+[[ $(<"$FAKE_VAULT/authentik-admin-password/description") == *"only in the Vault"* ]] || fail "akadmin password: no description"
+grep -rqF -- "$password" "$root" && fail "akadmin password reached arm-1"
+grep -rqF -- "$(printf '%s' "$password" | base64 -w0)" "$root" && fail "akadmin password reached arm-1 (base64)"
 no_secret_value "authentik-secrets"
 
 secret_key=$(value authentik-secret-key AUTHENTIK_SECRET_KEY)
@@ -416,7 +422,7 @@ FAKE_AK_TOKEN=fake-authentik-tunnel-token-rotated check 0 "authentik-secrets aga
 [[ $(value cloudflared-authentik token) == fake-authentik-tunnel-token-rotated ]] || fail "tunnel token not replaced"
 [[ $(versions authentik-tunnel-token) == 2 && $(vault authentik-tunnel-token) == fake-authentik-tunnel-token-rotated ]] ||
   fail "rotated tunnel token is not a second Vault version"
-for name in authentik-secret-key authentik-db-owner-password authentik-bootstrap-password-hash authentik-backup-s3-secret-access-key; do
+for name in authentik-secret-key authentik-db-owner-password authentik-bootstrap-password-hash authentik-admin-password authentik-backup-s3-secret-access-key; do
   [[ $(versions "$name") == 1 ]] || fail "Vault $name: a new version without a change"
 done
 [[ $(value authentik-secret-key AUTHENTIK_SECRET_KEY) == "$secret_key" ]] || fail "secret key replaced on a second run"
@@ -432,8 +438,16 @@ no_secret_value "status"
 export FAKE_AK_TOKEN=fake-authentik-tunnel-token-rotated
 check 0 "check, all match" check
 [[ $(grep -c ': match$' "$tmp/out") == 9 ]] || fail "check: not 9 matches: $(cat "$tmp/out")"
+grep -qx 'authentik-admin-password: Vault only; matches the bootstrap hash' "$tmp/out" ||
+  fail "check: akadmin password not compared with the hash"
 grep -qE '[0-9a-f]{64}' "$tmp/out" && fail "check printed a hash"
 no_secret_value "check"
+# The owner changed the akadmin password in authentik and wrote a new Vault version.
+printf '%s' "$(printf 'changed in authentik' | base64 -w0)" >"$FAKE_VAULT/authentik-admin-password/2"
+check 0 "check, akadmin password changed" check
+grep -qx 'authentik-admin-password: Vault only; differs from the bootstrap hash (normal after a change in authentik)' "$tmp/out" ||
+  fail "check: changed akadmin password not reported"
+mv "$FAKE_VAULT/authentik-admin-password/2" "$tmp/admin-pw-2.moved"
 
 # A working copy changed behind the script's back: check reports it, a run refuses it.
 sed -i "s/^  AUTHENTIK_SECRET_KEY: .*/  AUTHENTIK_SECRET_KEY: $(printf other | base64 -w0)/" "$root/k8s/secret/authentik-secret-key"
@@ -458,6 +472,15 @@ no_secret_value "restore-secrets"
 check 0 "check after restore" check
 [[ $(grep -c ': match$' "$tmp/out") == 9 ]] || fail "check after restore: not 9 matches"
 
+# A Vault from before the password had a copy: the owner types it once, the hash stays.
+mv "$FAKE_VAULT/authentik-admin-password" "$tmp/admin-pw.moved"
+check 1 "check, no Vault copy of the akadmin password" check
+grep -qx 'authentik-admin-password: no Vault copy' "$tmp/out" || fail "check: missing akadmin password not reported"
+check 0 "authentik-secrets, akadmin password added to the Vault" authentik-secrets <"$tmp/pw"
+[[ $(vault authentik-admin-password) == "$password" && $(versions authentik-bootstrap-password-hash) == 1 ]] ||
+  fail "akadmin password not stored, or the hash changed"
+no_secret_value "authentik-secrets, akadmin password added"
+
 # The OCI session has expired: nothing is written anywhere.
 reset
 new_vault
@@ -474,6 +497,7 @@ check 1 "authentik-secrets, passwords differ" authentik-secrets <"$tmp/pw-differ
 check 1 "authentik-secrets, empty password" authentik-secrets </dev/null
 FAKE_AK_TOKEN='' check 1 "authentik-secrets, no tunnel token" authentik-secrets <"$tmp/pw"
 FAKE_S3_SECRET='' check 1 "authentik-secrets, no S3 secret" authentik-secrets <"$tmp/pw"
+[[ -z $(ls "$FAKE_VAULT") ]] || fail "a failed run wrote to the Vault"
 printf 'export ARM1_SSH=user@vm.example.org TF_VAR_auth_hostname=-bad\n' >"$tmp/conf/arm-1.vars"
 check 1 "authentik-secrets, bad hostname" authentik-secrets <"$tmp/pw"
 printf '%s\n' "$vars" >"$tmp/conf/arm-1.vars"

@@ -209,11 +209,15 @@ resource "oci_identity_policy" "github_ci" {
     ["{QUOTA_INSPECT, QUOTA_READ, QUOTA_UPDATE} in tenancy", ""],
     # Budget and alert rules: everything except deleting them.
     ["manage usage-budgets in tenancy", ", request.operation != 'DeleteBudget', request.operation != 'DeleteAlertRule'"],
-    # Secret store: this vault and its key only.
+    # Secret store: this vault and its key only, and no secret named authentik-*
+    # (bootstrap/arm-1/vm-env.sh writes those from the laptop). A request without a
+    # secret name (listing; possibly creating) fails the name condition and is declined
+    # (Oracle, "Conditions"); listing names and metadata stays possible through inspect.
     ["use vaults in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}'"],
     ["use keys in tenancy", ", target.key.id = '${oci_kms_key.store.id}'"],
-    ["manage secrets in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}'"],
-    ["read secret-bundles in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}'"],
+    ["inspect secrets in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}'"],
+    ["manage secrets in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}', target.secret.name != /authentik-*/"],
+    ["read secret-bundles in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}', target.secret.name != /authentik-*/"],
   ] : "Allow any-user to ${s[0]} where all {request.user.id = '${oci_identity_domains_user.github_ci.ocid}'${s[1]}}"]
 }
 
