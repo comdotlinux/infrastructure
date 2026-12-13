@@ -35,7 +35,7 @@ same state and plan encryption:
 
 - `oci` (`stacks/oci`): VMs, network, quotas, budget. Planned and applied.
 - `k3s` (`stacks/k3s`): k3s on arm-1 over SSH through the `arm-1-ci` tunnel
-  ([k3s.md](k3s.md)). Written, not yet planned or applied.
+  ([k3s.md](k3s.md)). Planned and applied through Digger on a pull request.
 
 Before the Digger step, the job installs `cloudflared` (release binary pinned by
 version and SHA-256, the same version as on arm-1) into `$RUNNER_TEMP/bin`, copies
@@ -56,8 +56,8 @@ Plans and applies run with `-concise`, so the public job log has no
 shows the provider-computed `id` (an OCID) of each resource that the plan changes.
 The first apply ran without `-concise` and its log printed `Refreshing state` lines
 with resource OCIDs; the logs of that run were deleted and `-concise` was added to
-apply afterwards (`TF_CLI_ARGS_apply`). `-concise` on apply is not yet seen on a
-real run.
+apply afterwards (`TF_CLI_ARGS_apply`). The `stacks/k3s` apply then ran with
+`-concise`: its log held no `Refreshing state` lines, no OCIDs and no hostnames.
 
 ## Guards, in order
 
@@ -248,18 +248,27 @@ Run on 2026-12-13:
   Resources: 0 added, 0 changed, 0 destroyed." The pull request was then merged.
 - Finding: the backend hostname must be in a zone with Bot Fight Mode off (see
   above).
+- `stacks/k3s` planned and applied through Digger on a pull request, which was then
+  merged ([k3s.md](k3s.md#tested)). `scripts/arm1-ssh.sh` reached arm-1 from the
+  GitHub-hosted runner through the tunnel. The apply log held no OCIDs, no hostnames
+  and no `Refreshing state` lines, so `-concise` on apply and the install-log filter
+  have run on a real apply.
+- The guard's run summary was shown on the run page.
+- The approval timeout, started by hand: it cancelled a run that had waited 87
+  minutes and left a 10-minute-old one alone. Runs held for approval list as
+  `waiting`, and the workflow token can cancel them.
+- Finding: Digger dispatches the workflow on the pull request's branch, so the
+  workflow file comes from the pull request head. Scripts that run with secrets come
+  from the trusted checkout of the default branch; stack files come from the pull
+  request head.
 
 Not yet tested live:
 
 - The OPA access policy refusing a non-owner: the guard stops them first.
-- The guard's run summary for the approver (`$GITHUB_STEP_SUMMARY`).
-- `-concise` on apply.
-- The approval timeout: not yet seen cancelling a waiting run. Unknown: whether a
-  run held for approval lists as `waiting` to the API, whether the workflow token
-  can cancel it, and whether a cancel leaves the Digger lock held.
+- The approval timeout's schedule: no scheduled run in about 5 hours after the
+  merge. Unknown: whether a cancelled run leaves the Digger lock held.
 - `github-env.sh rotate-*`.
-- `stacks/k3s` in the pipeline: plan, apply, cloudflared on the runner, SSH from a
-  runner through the tunnel, and the masking of the install log
+- `stacks/k3s`: an upgrade by version bump and workloads in the cluster
   ([k3s.md](k3s.md#not-yet-tested)).
 - The least-privilege OCI access of the CI service user beyond plan and apply: that
   it cannot create or delete the resources of `stacks/oci`, manage secrets outside
