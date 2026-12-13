@@ -129,11 +129,12 @@ writes with the new method.
 
 ## arm-1 CI access
 
-Written, tested with stubs; not yet applied. Seven more entries in the `production`
-environment, for the path from a CI job to arm-1 through the `arm-1-ci` tunnel
-([bootstrap.md](bootstrap.md#bootstraparm-1)). `digger_workflow.yml` reads them in the
-Digger step for `stacks/k3s`, which runs `scripts/arm1-ssh.sh`
-([pipeline.md](pipeline.md#projects)); not yet run.
+Set on 2026-12-13: `github-env.sh push` and `rotate-key` ran, and the `production`
+environment holds these seven entries, for the path from a CI job to arm-1 through
+the `arm-1-ci` tunnel ([bootstrap.md](bootstrap.md#bootstraparm-1)).
+`digger_workflow.yml` reads them in the Digger step for `stacks/k3s`, which runs
+`scripts/arm1-ssh.sh` ([pipeline.md](pipeline.md#projects)); that path worked on the
+first `stacks/k3s` apply.
 
 | Name                        | Kind       | Source                                                   |
 | --------------------------- | ---------- | -------------------------------------------------------- |
