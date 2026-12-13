@@ -100,7 +100,8 @@ echo "created secrets.env on $(hostname), mode $(stat -c %a secrets.env)"'
       case ${pair%%=*} in
         GITHUB_APP_ID) [[ $v =~ ^[0-9]+$ ]] || die "App id is not a number"; id=$v ;;
         GITHUB_APP_PRIVATE_KEY_BASE64)
-          key=$(base64 -d <<<"$v" 2>/dev/null) && [[ $key == -----BEGIN*-----END* ]] ||
+          key=$(base64 -d <<<"$v" 2>/dev/null) || key=''
+          [[ $key == -----BEGIN*-----END* ]] ||
             die "the private key is not a Base64 PEM key (incomplete copy?)" ;;
       esac
     done
