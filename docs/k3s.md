@@ -19,17 +19,21 @@ the script runs again, when the version, a sum, the script or the hostname chang
 `install-k3s.sh`, as root on arm-1, in this order:
 
 1. Checks its inputs and that the machine is arm64.
-2. Firewall: the three rules below, in the running rules and in
+2. Downloads `install.sh` from the k3s repository at the pinned tag and checks it
+   against its pinned SHA-256. Then downloads `k3s-arm64` of that release next to
+   `/usr/local/bin/k3s` and checks it the same way; skipped when the installed binary
+   already has that sum. A wrong sum stops the script before anything has changed.
+3. Firewall: the three rules below, in the running rules and in
    `/etc/iptables/rules.v4`.
-3. Writes `/etc/rancher/k3s/config.yaml` and the Traefik setting.
-4. Downloads `k3s-arm64` of the pinned release next to `/usr/local/bin/k3s`, checks
-   it against the pinned SHA-256 and renames it into place. Skipped when the binary
-   already has that sum.
-5. Downloads `install.sh` from the k3s repository at the same tag, checks it against
-   its pinned SHA-256 and runs it with `INSTALL_K3S_SKIP_DOWNLOAD=true` (it uses the
-   checked binary) and `INSTALL_K3S_FORCE_RESTART=true` (a changed config takes
-   effect). It writes the `k3s` systemd service and restarts k3s.
-6. Waits for the node to be `Ready` (60 tries).
+4. Writes `/etc/rancher/k3s/config.yaml` and the Traefik setting, and renames the new
+   binary into place.
+5. Runs the installer with `INSTALL_K3S_SKIP_DOWNLOAD=true` (it uses the checked
+   binary) and `INSTALL_K3S_FORCE_RESTART=true` (a changed config takes effect). It
+   writes the `k3s` systemd service and restarts k3s.
+6. Waits until the node reports the pinned version (`kubeletVersion`) and `Ready`,
+   then until the `traefik` service exists; fails unless it is `ClusterIP` and unless
+   `kube-system` has no `LoadBalancer` or `NodePort` service. Each wait: 60 tries,
+   5 seconds apart.
 
 Pins in `stacks/k3s/main.tf`: k3s `v1.37.3+k3s1` (stable channel on 2026-12-13). The
 binary's sum is the `k3s-arm64` line of the release's `sha256sum-arm64.txt`, equal
@@ -63,29 +67,55 @@ on arm-1 by hand.
 | default flannel (VXLAN), default `local-path`   | one node; volumes on the existing boot disk, no new block volume                              |
 
 Traefik is set by `/var/lib/rancher/k3s/server/manifests/traefik-config.yaml`, a
-`HelmChartConfig` with `service.spec.type: ClusterIP` (the packaged Traefik chart
-42.4.1 takes the service type under `service.spec`).
+`HelmChartConfig` with `service.spec.type: ClusterIP`. k3s `v1.37.3+k3s1` bundles the
+chart `traefik-42.4.101+up42.4.1` (`manifests/traefik.yaml` at that tag, image
+`traefik:3.7.19`). Its `templates/_service.tpl` copies `service.spec` into the
+Service, and its `values.yaml` sets `service.spec.type: LoadBalancer`.
 
 The API server keeps its default bind address, `0.0.0.0`: pods reach it on the node
 address. Port 6443 stays closed to the internet by two layers: the OCI security list
-in `stacks/oci` allows only port 22 inbound, and the host firewall rejects everything
-else that is not allowed explicitly. The tunnel reaches the API on `localhost:6443`.
+in `stacks/oci` allows only port 22 inbound, and the host firewall's INPUT REJECT. The
+tunnel reaches the API on `localhost:6443`.
+
+NodePorts and hostPorts: the layer that keeps them off the internet is the **OCI
+security list**. The host firewall does not reliably: kube-proxy puts its
+`KUBE-FORWARD` chain at the top of `FORWARD`, and that chain accepts NodePort traffic
+(it carries kube-proxy's masquerade mark) before the REJECT line is reached
+(`pkg/proxy/iptables/proxier.go`, Kubernetes v1.37.3). hostPort traffic from outside
+has no such mark and stops at the REJECT, because the rules below accept only
+replies towards pods. The script's check keeps `kube-system` free of `NodePort` and
+`LoadBalancer` services; other namespaces are not checked.
 
 ## Firewall
 
 arm-1's firewall (iptables-nft, saved in `/etc/iptables/rules.v4`) ends the `INPUT`
 and `FORWARD` chains with `-j REJECT --reject-with icmp-host-prohibited`. Without
 exceptions it would drop pod traffic. The script adds exactly these rules, each
-directly above the REJECT line of its chain:
+directly above the REJECT line of its chain, written as `iptables -S` prints them:
 
 ```text
--A INPUT -s 10.42.0.0/16 -j ACCEPT      pods to the node: API server, kubelet, DNS
--A FORWARD -s 10.42.0.0/16 -j ACCEPT    pods to pods and to the internet
--A FORWARD -d 10.42.0.0/16 -j ACCEPT    replies and service traffic to pods
+-A INPUT -s 10.42.0.0/16 -i cni0 -j ACCEPT
+-A FORWARD -s 10.42.0.0/16 -i cni0 -j ACCEPT
+-A FORWARD -d 10.42.0.0/16 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 ```
 
-`10.42.0.0/16` is k3s's default pod network. None of the rules opens a port to the
-internet.
+- `10.42.0.0/16` is k3s's default pod network; `cni0` is the pod bridge. k3s writes a
+  flannel CNI config without a bridge name (`pkg/agent/flannel/setup_linux.go`), the
+  flannel CNI plugin delegates to the `bridge` plugin, and that plugin's default
+  bridge is `cni0`.
+- INPUT: pods to the node (API server through the `kubernetes` service, kubelet).
+- FORWARD from `cni0`: pods to pods, to services (CoreDNS included) and to the
+  internet. With bridge netfilter, which k3s turns on, traffic between two pods on the
+  bridge passes `FORWARD` with `cni0` as its input interface.
+- FORWARD to pods: only replies to connections that pods opened (`RELATED,ESTABLISHED`).
+  A new connection towards a pod from anywhere else, such as a hostPort or a Docker
+  container, does not match and reaches the REJECT.
+- Replies to the node's own connections into pods come in on `INPUT` from `cni0`.
+
+None of the rules opens a port to the internet. flannel's own `FLANNEL-FWD` chain
+also accepts `10.42.0.0/16` traffic, but flannel appends its jump to `FORWARD`, below
+the REJECT, so it never sees a packet (`pkg/trafficmngr/iptables/iptables.go`,
+flannel v0.28.11).
 
 - **Running rules**: rule by rule, each checked with `iptables -C` and inserted with
   `iptables -I` at the position of the REJECT line. Docker's chains stay as they are.
@@ -94,15 +124,18 @@ internet.
   runtime.
 - The script checks first that each chain has exactly one REJECT line in the running
   rules and in the file. Otherwise it stops and changes nothing.
+- The self-test also runs the firewall part against real iptables in a private
+  network namespace when the machine allows it.
 
 The k3s documentation for ufw and firewalld also trusts `10.43.0.0/16`, the service
 network, as a source. These rules do not: service addresses are translated to pod
 addresses before the filter rules see the packets. If pods cannot reach services,
 that rule is the first suspect.
 
-The k3s installer, before it restarts k3s, reloads the running rules from
-`iptables-save` without the `KUBE-` and flannel lines. That keeps the rules above and
-Docker's chains; it is k3s's own behaviour on every install and upgrade.
+The pinned k3s `install.sh`, before it starts k3s, reloads the running rules from
+`iptables-save` without the `KUBE-` and flannel lines (`service_enable_and_start`,
+lines 1191 to 1195 at that tag; `k3s-killall.sh` has a similar line). That keeps the
+rules above and Docker's chains.
 
 ## Kubeconfig for later stacks
 
@@ -118,12 +151,18 @@ providers. `stacks/k3s` itself does not need it.
 ## What is public
 
 The plan comment shows the resource, the version, the two pinned sums, the script's
-hash and `kube_hostname = (sensitive value)`. The apply comment shows one fixed line
-from the provisioner. What ssh and the script print goes to
-`$RUNNER_TEMP/k3s-install.log`, which the step `k3s install log` prints into the
-public job log, with GitHub masking the secret values. The script prints no node
-token, kubeconfig or hostname, and keeps a copy of its output in
-`/var/log/k3s-install.log` on arm-1.
+hash and `kube_hostname = (sensitive value)`. Because `KUBE_HOSTNAME` is sensitive,
+the apply shows `(output suppressed due to sensitive value in config)` for the
+provisioner; with `-concise` it shows nothing. On failure, the error shows the
+provisioner's command text and one fixed line.
+
+What ssh and the script print goes to `$RUNNER_TEMP/k3s-install.log` on the runner.
+The step `k3s install log` prints only its lines that start with `install-k3s:`,
+`firewall:` or the installer's `[INFO]`, each followed by a space, never ssh, cloudflared or sudo messages,
+which can name the host, the team domain or the host key. The script prints no node
+token, kubeconfig or hostname. The full output of the script stays in
+`/var/log/k3s-install.log` on arm-1; ssh and cloudflared messages exist only in the
+runner's file and are gone with the runner.
 
 ## Before the first plan
 
@@ -136,5 +175,6 @@ secrets.
 
 - Anything on arm-1: the firewall change, the install, the config, the node.
 - SSH from a GitHub runner through the tunnel (OpenSSH 9.6 on `ubuntu-24.04`).
-- Whether pods reach services without a rule for `10.43.0.0/16`.
+- Whether pods reach services without a rule for `10.43.0.0/16`, and that `cni0` is
+  the bridge name on arm-1.
 - That GitHub masks every line of the multi-line `ARM1_SSH_PRIVATE_KEY` in the log.

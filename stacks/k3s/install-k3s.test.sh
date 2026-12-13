@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Offline test for install-k3s.sh. iptables, curl, uname and sleep are stubs; iptables
 # works on a file in `iptables -S` form, curl serves a fake k3s binary and installer.
-# Every case runs in a fresh ROOT with sample firewall files.
+# Every case runs in a fresh ROOT with sample firewall files. One more case runs the
+# script against real iptables in a private network namespace, where unprivileged
+# user namespaces are allowed (skipped otherwise).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -37,11 +39,20 @@ printf '#!/usr/bin/env bash\necho aarch64\n' >"$tmp/bin/uname"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/bin/sleep"
 chmod +x "$tmp/bin/"*
 
-# Fake k3s: logs its arguments; `kubectl wait` fails while FAKE_NOT_READY is set.
+# Fake k3s: logs its arguments and answers the script's kubectl queries. FAKE_NODE
+# (default "$K3S_VERSION True"), FAKE_TRAEFIK (Service type, default ClusterIP, "none":
+# no such service) and FAKE_SVC_TYPES (kube-system Service types) change the answers.
 cat >"$tmp/fix/k3s" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$LOG/k3s.args"
-[[ -z ${FAKE_NOT_READY:-} ]]
+case "$*" in
+  "kubectl get nodes "*) echo "${FAKE_NODE-$K3S_VERSION True}" ;;
+  "kubectl -n kube-system get service traefik "*)
+    [[ ${FAKE_TRAEFIK:-} != none ]] || exit 1
+    printf '%s' "${FAKE_TRAEFIK:-ClusterIP}" ;;
+  "kubectl -n kube-system get services "*) printf '%s\n' ${FAKE_SVC_TYPES:-ClusterIP ClusterIP} ;;
+  *) exit 2 ;;
+esac
 EOF
 { cat "$tmp/fix/k3s"; echo '# next release'; } >"$tmp/fix/k3s-next"
 cat >"$tmp/fix/install.sh" <<'EOF'
@@ -78,12 +89,12 @@ cat >"$tmp/fix/running.want" <<'EOF'
 -A INPUT -p icmp -j ACCEPT
 -A INPUT -i lo -j ACCEPT
 -A INPUT -p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT
--A INPUT -s 10.42.0.0/16 -j ACCEPT
+-A INPUT -s 10.42.0.0/16 -i cni0 -j ACCEPT
 -A INPUT -j REJECT --reject-with icmp-host-prohibited
 -A FORWARD -j DOCKER-USER
 -A FORWARD -j DOCKER-FORWARD
--A FORWARD -s 10.42.0.0/16 -j ACCEPT
--A FORWARD -d 10.42.0.0/16 -j ACCEPT
+-A FORWARD -s 10.42.0.0/16 -i cni0 -j ACCEPT
+-A FORWARD -d 10.42.0.0/16 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 -A FORWARD -j REJECT --reject-with icmp-host-prohibited
 -A DOCKER-USER -j RETURN
 EOF
@@ -113,10 +124,10 @@ cat >"$tmp/fix/rules.v4.want" <<'EOF'
 -A INPUT -p icmp -j ACCEPT
 -A INPUT -i lo -j ACCEPT
 -A INPUT -p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT
--A INPUT -s 10.42.0.0/16 -j ACCEPT
+-A INPUT -s 10.42.0.0/16 -i cni0 -j ACCEPT
 -A INPUT -j REJECT --reject-with icmp-host-prohibited
--A FORWARD -s 10.42.0.0/16 -j ACCEPT
--A FORWARD -d 10.42.0.0/16 -j ACCEPT
+-A FORWARD -s 10.42.0.0/16 -i cni0 -j ACCEPT
+-A FORWARD -d 10.42.0.0/16 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
 -A FORWARD -j REJECT --reject-with icmp-host-prohibited
 -A OUTPUT -d 169.254.0.0/16 -j InstanceServices
 COMMIT
@@ -177,9 +188,10 @@ grep -qx 'https://raw.githubusercontent.com/k3s-io/k3s/v1.37.3%2Bk3s1/install.sh
 for e in INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_FORCE_RESTART=true "INSTALL_K3S_BIN_DIR=$root/usr/local/bin"; do
   grep -qxF "$e" "$root/log/installer.env" || fail "installer without $e"
 done
-grep -q '^kubectl wait --for=condition=Ready node --all' "$root/log/k3s.args" || fail "node readiness not awaited"
+grep -q 'kubeletVersion' "$root/log/k3s.args" || fail "node version not awaited"
 grep -q 'kube.example.org' "$root/out" "$root/var/log/k3s-install.log" && fail "host name printed"
-grep -q 'node ready' "$root/var/log/k3s-install.log" || fail "no log on the VM"
+grep -q 'Traefik is ClusterIP' "$root/var/log/k3s-install.log" || fail "no log on the VM"
+grep -vqE '^(install-k3s|firewall): ' "$root/out" && fail "a line without a fixed prefix: $(grep -vE '^(install-k3s|firewall): ' "$root/out" | head -n 1)"
 
 run 0 "second run, same version"
 same "$root/running" "$tmp/fix/running.want" "running rules after a re-run"
@@ -216,17 +228,71 @@ for chain in INPUT FORWARD; do
   [[ $(backups) == 0 ]] || fail "backup made although the check failed"
 done
 
+# A bad sum of either download changes nothing: no firewall change, no config, no binary.
+nothing_changed() { # name
+  same "$root/running" "$tmp/fix/running" "$1: running rules changed"
+  same "$root/etc/iptables/rules.v4" "$tmp/fix/rules.v4" "$1: rules.v4 changed"
+  [[ ! -e $root/usr/local/bin/k3s && ! -e $root/etc/rancher ]] || fail "$1: k3s binary or config written"
+  [[ ! -e $root/log/installer.env ]] || fail "$1: installer ran"
+}
 fresh "$tmp/fix/running" "$tmp/fix/rules.v4"
 K3S_SHA256=$(sum "$tmp/fix/k3s-next") run 1 "binary checksum mismatch"
-[[ ! -e $root/usr/local/bin/k3s ]] || fail "k3s installed despite a bad checksum"
-[[ ! -e $root/log/installer.env ]] || fail "installer ran despite a bad binary"
-
+nothing_changed "binary checksum mismatch"
 fresh "$tmp/fix/running" "$tmp/fix/rules.v4"
 INSTALLER_SHA256=$K3S_SHA256 run 1 "installer checksum mismatch"
-[[ ! -e $root/log/installer.env ]] || fail "installer ran despite a bad checksum"
+nothing_changed "installer checksum mismatch"
+grep -q 'k3s-arm64' "$root/log/curl.urls" && fail "binary downloaded although the installer was bad"
+
+# Two REJECT lines in a running chain: nothing changed.
+{ cat "$tmp/fix/running"; echo '-A INPUT -j REJECT --reject-with icmp-host-prohibited'; } >"$tmp/fix/running.two"
+fresh "$tmp/fix/running.two" "$tmp/fix/rules.v4"
+run 1 "running INPUT with two REJECT lines"
+same "$root/running" "$tmp/fix/running.two" "running rules changed"
+same "$root/etc/iptables/rules.v4" "$tmp/fix/rules.v4" "rules.v4 changed"
 
 fresh "$tmp/fix/running" "$tmp/fix/rules.v4"
-FAKE_NOT_READY=1 run 1 "node never ready"
+FAKE_NODE='' run 1 "node never ready"
+fresh "$tmp/fix/running" "$tmp/fix/rules.v4"
+FAKE_NODE='v1.37.2+k3s1 True' run 1 "node Ready at the old version"
+fresh "$tmp/fix/running" "$tmp/fix/rules.v4"
+FAKE_NODE="$K3S_VERSION False" run 1 "node at the version, not Ready"
+fresh "$tmp/fix/running" "$tmp/fix/rules.v4"
+FAKE_TRAEFIK=none run 1 "Traefik service never appears"
+fresh "$tmp/fix/running" "$tmp/fix/rules.v4"
+FAKE_TRAEFIK=LoadBalancer run 1 "Traefik is a LoadBalancer"
+for t in NodePort LoadBalancer; do
+  fresh "$tmp/fix/running" "$tmp/fix/rules.v4"
+  FAKE_SVC_TYPES="ClusterIP $t" run 1 "a $t service in kube-system"
+done
+
+# The firewall against real iptables in a private network namespace: the sample
+# running rules are loaded, the script runs twice, the rules must equal running.want.
+real=$(PATH=/usr/sbin:/sbin:/usr/bin:/bin command -v iptables || true)
+if [[ -n $real ]] && unshare -rn "$real" -S >/dev/null 2>&1; then
+  fresh "$tmp/fix/running" "$tmp/fix/rules.v4"
+  mkdir "$root/realbin"
+  ln -s "$real" "$root/realbin/iptables"
+  cat >"$root/netns.sh" <<'EOF'
+set -euo pipefail
+while read -r op rest; do
+  case $op in -P | -N | -A) eval "iptables $op $rest" ;; esac
+done <"$FIX/running"
+for n in 1 2; do
+  mkdir "$ROOT/log.real.$n"
+  ROOT=$ROOT LOG=$ROOT/log.real.$n bash "$HERE/install-k3s.sh" >"$ROOT/out.real.$n" 2>&1
+  iptables -S >"$ROOT/real.$n"
+done
+EOF
+  if PATH="$root/realbin:$PATH" ROOT=$root FIX=$tmp/fix HERE=$here unshare -rn bash "$root/netns.sh" 2>"$root/netns.err"; then
+    ok "real iptables: two runs"
+    same "$root/real.1" "$tmp/fix/running.want" "real iptables after the first run"
+    same "$root/real.2" "$tmp/fix/running.want" "real iptables after the second run"
+  else
+    fail "real iptables: $(tail -n 1 "$root/netns.err") $(tail -n 1 "$root/out.real.1" 2>/dev/null)"
+  fi
+else
+  echo "skip real iptables: no unprivileged network namespace here"
+fi
 
 for bad in K3S_VERSION=1.37.3 KUBE_HOSTNAME='a b' 'KUBE_HOSTNAME=x;id' K3S_SHA256=abc INSTALLER_SHA256=; do
   fresh "$tmp/fix/running" "$tmp/fix/rules.v4"

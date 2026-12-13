@@ -42,11 +42,13 @@ version and SHA-256, the same version as on arm-1) into `$RUNNER_TEMP/bin`, copi
 `scripts/arm1-ssh.sh` from the default branch's checkout (`.trusted`) next to it, and
 puts that directory on `PATH`. The Digger step gets `TF_VAR_kube_hostname` and the
 values `arm1-ssh.sh` reads, from the `ARM1_*` secrets; the service token under
-cloudflared's names `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`. These
-reach the jobs of both projects: Digger runs one workflow for every project.
-After the Digger step, `k3s install log` prints `$RUNNER_TEMP/k3s-install.log`, if a
-k3s install ran, into the job log, where GitHub masks the secrets; the plan and apply
-comments carry only one fixed line from the install.
+cloudflared's names `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`. The
+`ARM1_*` secrets are available to every Digger job, including the `oci` project's.
+After the Digger step, `k3s install log` prints from `$RUNNER_TEMP/k3s-install.log`,
+if a k3s install ran, only the lines with the fixed prefixes of the install script
+and the k3s installer, never ssh or cloudflared messages; the plan and apply comments
+carry nothing from the install but one fixed line on failure
+([k3s.md](k3s.md#what-is-public)).
 
 Plans and applies run with `-concise`, so the public job log has no
 "Refreshing state... [id=...]" line per resource. Known exception: the plan comment

@@ -6,10 +6,12 @@
 #   INSTALLER_SHA256   SHA-256 of install.sh in the k3s repository at that tag
 #   KUBE_HOSTNAME      tunnel hostname of the Kubernetes API, for the certificate
 #
-# Order: check inputs and the firewall, firewall rules (running, then
-# /etc/iptables/rules.v4), k3s config, binary and installer verified against the pinned
-# sums, installer (restarts k3s), wait for the node. Safe to run again; a new version
-# upgrades in place. Prints no token, no kubeconfig and no hostname; a copy of the
+# Order: check inputs, download the installer and the binary and check both against
+# the pinned sums, check the firewall, firewall rules (running, then
+# /etc/iptables/rules.v4), k3s config, binary into place, installer (restarts k3s), wait for the node at the pinned version, check
+# that kube-system has no LoadBalancer or NodePort service. Safe to run again; a new
+# version upgrades in place. Every line meant for the public job log starts with
+# `install-k3s: ` or `firewall: `. Prints no token, no kubeconfig and no hostname; a copy of the
 # output stays in /var/log/k3s-install.log on arm-1.
 #
 # ROOT prefixes every path and is empty on arm-1; only install-k3s.test.sh sets it.
@@ -20,8 +22,15 @@ die() { echo "install-k3s: $*" >&2; exit 1; }
 
 pod_cidr=10.42.0.0/16
 reject='-j REJECT --reject-with icmp-host-prohibited'
-# Exactly these three rules, each directly above the REJECT line of its chain.
-rules=("INPUT -s $pod_cidr -j ACCEPT" "FORWARD -s $pod_cidr -j ACCEPT" "FORWARD -d $pod_cidr -j ACCEPT")
+# Exactly these three rules, each directly above the REJECT line of its chain, written
+# as `iptables -S` prints them (source before interface). cni0 is the pod bridge: k3s's
+# flannel CNI config delegates to the bridge plugin, whose default name is cni0.
+#   INPUT:   pods to the node (API server, kubelet, metrics)
+#   FORWARD: pods to pods, to services and to the internet
+#   FORWARD: replies to connections pods opened; nothing new towards pods
+rules=("INPUT -s $pod_cidr -i cni0 -j ACCEPT"
+  "FORWARD -s $pod_cidr -i cni0 -j ACCEPT"
+  "FORWARD -d $pod_cidr -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT")
 rules_file=$root/etc/iptables/rules.v4
 bin=$root/usr/local/bin/k3s
 
@@ -31,8 +40,8 @@ firewall() {
   for chain in INPUT FORWARD; do
     # Captured first: grep -q may stop reading early, and pipefail would count that.
     listing=$(iptables -S "$chain") || die "cannot list the $chain chain"
-    grep -qxF -- "-A $chain $reject" <<<"$listing" ||
-      die "running $chain chain has no '-A $chain $reject'; nothing changed"
+    n=$(grep -cxF -- "-A $chain $reject" <<<"$listing") || true
+    [[ $n == 1 ]] || die "running $chain chain has $n '-A $chain $reject' lines, not 1; nothing changed"
     n=$(grep -cxF -- "-A $chain $reject" "$rules_file") || true
     [[ $n == 1 ]] || die "$rules_file has ${n:-no} '-A $chain $reject' lines, not 1; nothing changed"
   done
@@ -89,6 +98,24 @@ main() {
   exec > >(tee -a "$root/var/log/k3s-install.log") 2>&1
   echo "install-k3s: $(date -u +%FT%TZ) $K3S_VERSION"
 
+  # Both downloads checked before anything changes: a bad sum changes nothing.
+  local url=https://github.com/k3s-io/k3s/releases/download/${K3S_VERSION/+/%2B} installer new=
+  installer=$(mktemp)
+  curl -fsSL --retry 3 -o "$installer" "https://raw.githubusercontent.com/k3s-io/k3s/${K3S_VERSION/+/%2B}/install.sh"
+  echo "$INSTALLER_SHA256  $installer" | sha256sum -c --status ||
+    die "install.sh checksum mismatch, left in $installer"
+  if echo "$K3S_SHA256  $bin" | sha256sum -c --status 2>/dev/null; then
+    echo "install-k3s: $bin is already $K3S_VERSION"
+  else
+    # Next to the target, renamed into place below: the running binary is never
+    # written to.
+    new=$bin.new
+    curl -fsSL --retry 3 -o "$new" "$url/k3s-arm64"
+    echo "$K3S_SHA256  $new" | sha256sum -c --status ||
+      die "k3s-arm64 checksum mismatch, left in $new"
+    chmod 755 "$new"
+  fi
+
   firewall
 
   # Before k3s (re)starts. bind-address stays 0.0.0.0: pods reach the API server on
@@ -105,7 +132,10 @@ secrets-encryption: true
 disable:
   - servicelb
 "
-  # The packaged Traefik as a ClusterIP service: no node port, no host port.
+  # The packaged Traefik as a ClusterIP service: no node port, no host port. k3s
+  # v1.37.3+k3s1 bundles chart traefik-42.4.101+up42.4.1 (manifests/traefik.yaml at
+  # that tag); its templates/_service.tpl copies `service.spec` into the Service spec,
+  # and values.yaml sets `service.spec.type: LoadBalancer`.
   write "$root/var/lib/rancher/k3s/server/manifests/traefik-config.yaml" "# Written by stacks/k3s/install-k3s.sh
 apiVersion: helm.cattle.io/v1
 kind: HelmChartConfig
@@ -119,36 +149,34 @@ spec:
         type: ClusterIP
 "
 
-  local url=https://github.com/k3s-io/k3s/releases/download/${K3S_VERSION/+/%2B}
-  if echo "$K3S_SHA256  $bin" | sha256sum -c --status 2>/dev/null; then
-    echo "install-k3s: $bin is already $K3S_VERSION"
-  else
-    # Next to the target, then a rename: the running binary is never written to.
-    curl -fsSL --retry 3 -o "$bin.new" "$url/k3s-arm64"
-    echo "$K3S_SHA256  $bin.new" | sha256sum -c --status ||
-      die "k3s-arm64 checksum mismatch, left in $bin.new"
-    chmod 755 "$bin.new"
-    mv "$bin.new" "$bin"
-  fi
-
-  local installer
-  installer=$(mktemp)
-  curl -fsSL --retry 3 -o "$installer" "https://raw.githubusercontent.com/k3s-io/k3s/${K3S_VERSION/+/%2B}/install.sh"
-  echo "$INSTALLER_SHA256  $installer" | sha256sum -c --status ||
-    die "install.sh checksum mismatch, left in $installer"
+  [[ -z $new ]] || mv "$new" "$bin"
   # The binary is in place; the installer writes the service and restarts k3s.
   INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_FORCE_RESTART=true INSTALL_K3S_BIN_DIR="$root/usr/local/bin" \
-    sh "$installer" </dev/null
+    sh "$installer" </dev/null || die "the k3s installer failed"
 
-  local i
+  local i state
   for i in $(seq 60); do
-    if "$bin" kubectl wait --for=condition=Ready node --all --timeout=10s >/dev/null 2>&1; then
-      echo "install-k3s: $K3S_VERSION running, node ready"
-      return 0
-    fi
+    # One node: its kubelet version and Ready status, for example "v1.37.3+k3s1 True".
+    state=$("$bin" kubectl get nodes -o jsonpath='{range .items[*]}{.status.nodeInfo.kubeletVersion} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' 2>/dev/null) || true
+    [[ $state != "$K3S_VERSION True" ]] || break
+    [[ $i != 60 ]] || die "node not Ready at $K3S_VERSION after 60 tries: journalctl -u k3s on arm-1"
     sleep 5
   done
-  die "node not ready after $i attempts: journalctl -u k3s on arm-1"
+  echo "install-k3s: node Ready at $K3S_VERSION"
+
+  # Traefik must come up as ClusterIP (traefik-config.yaml); the packaged chart creates
+  # its service a while after k3s starts.
+  for i in $(seq 60); do
+    state=$("$bin" kubectl -n kube-system get service traefik -o jsonpath='{.spec.type}' 2>/dev/null) || true
+    [[ -z $state ]] || break
+    [[ $i != 60 ]] || die "no Traefik service after 60 tries"
+    sleep 5
+  done
+  [[ $state == ClusterIP ]] || die "the Traefik service is of type $state, not ClusterIP"
+  state=$("$bin" kubectl -n kube-system get services -o jsonpath='{range .items[*]}{.spec.type}{"\n"}{end}') ||
+    die "cannot list the kube-system services"
+  ! grep -qxE 'LoadBalancer|NodePort' <<<"$state" || die "kube-system has a LoadBalancer or NodePort service"
+  echo "install-k3s: $K3S_VERSION running; Traefik is ClusterIP; no LoadBalancer or NodePort in kube-system"
 }
 
 main

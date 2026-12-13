@@ -30,8 +30,10 @@ resource "terraform_data" "k3s" {
   # Needs arm1-ssh.sh and cloudflared on PATH and the ARM1_* / TUNNEL_SERVICE_TOKEN_*
   # variables (digger_workflow.yml). The inputs go to the VM on stdin, on the line
   # before the script, never on a command line. Everything the script and ssh print
-  # goes to $RUNNER_TEMP/k3s-install.log, which the workflow prints with the secrets
-  # masked; the plan and apply output, posted as a public comment, gets one fixed line.
+  # goes to $RUNNER_TEMP/k3s-install.log; the workflow prints only its lines with the
+  # script's fixed prefixes. KUBE_HOSTNAME is sensitive, so OpenTofu suppresses the
+  # provisioner output in the apply; on failure the error shows the command and one
+  # fixed line.
   provisioner "local-exec" {
     interpreter = ["bash", "-c"]
     command     = <<-EOT
