@@ -17,7 +17,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | `bootstrap/state`: state bucket, S3 key user, OIDC trust | applied; token exchange and S3 access not yet tested |
 | `bootstrap/state`: Oracle Vault secret store, vault quota | applied; holds no secrets yet |
 | `bootstrap/micro-1`: tunnel, DNS, Digger backend on Docker Compose | written, not yet applied |
-| `stacks/oci`: existing VMs, network, quotas, budget | written, not yet imported |
+| `stacks/oci`: existing VMs, network, quotas, budget | imported into the remote state from the laptop; plan shows no changes. Not yet planned through the pipeline |
 | k3s, CloudNativePG, authentik, Google sign-in (milestone 2) | planned |
 
 ## Architecture
@@ -82,6 +82,24 @@ stacks/oci/                           pipeline: VMs, network, quotas, budget
 
 `bootstrap/` is applied once from the owner's laptop and is never run by the
 pipeline: Digger cannot deploy the backend it runs on.
+
+## Importing `stacks/oci` from the laptop
+
+The existing resources are adopted once, from the owner's laptop, before the pipeline
+plans this stack. `stacks/oci/run.sh` wraps `tofu` like `bootstrap/state/run.sh`: it
+reads `bootstrap.vars`, the state passphrase and `stack-oci.vars` (availability
+domains, budget alert email) from `~/.config/infrastructure`, and takes the S3
+endpoint and key from the `bootstrap/state` outputs without printing them. The import
+script with the OCIDs lives outside the repository and skips addresses already in
+state, so a rerun is safe.
+
+```sh
+stacks/oci/run.sh init
+~/.config/infrastructure/import-stack-oci.sh
+stacks/oci/run.sh plan    # expected: "No changes"
+```
+
+Any "must be replaced" or "destroy" in that plan is a stop. Run on 2026-12-13: 10 imports, plan showed no changes.
 
 ## Why it costs nothing
 

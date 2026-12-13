@@ -9,6 +9,10 @@ resource "oci_core_vcn" "primary" {
   display_name   = "primary"
   cidr_blocks    = ["10.0.0.0/16"]
   dns_label      = "vcn10170103"
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "oci_core_security_list" "primary" {
@@ -121,6 +125,10 @@ resource "oci_limits_quota" "always_free_cap" {
     "set compute-core quota standard-e2-micro-core-count to 2 in tenancy",
     "set block-storage quota total-storage-gb to 200 in tenancy",
   ]
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "oci_limits_quota" "always_free_cap_services" {
@@ -150,6 +158,10 @@ resource "oci_limits_quota" "always_free_cap_services" {
     "set block-storage quota backup-count to 5 in tenancy",
     "set object-storage quota storage-bytes to 21474836480 in tenancy",
   ]
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # Budget of 1 (account currency); the first alert fires at 1 % of it, about 1 cent.
@@ -161,6 +173,10 @@ resource "oci_budget_budget" "always_free_guard" {
   reset_period   = "MONTHLY"
   target_type    = "COMPARTMENT"
   targets        = [var.tenancy_ocid]
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "oci_budget_alert_rule" "any_actual_spend" {

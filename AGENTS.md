@@ -47,6 +47,9 @@ The project must never cost money.
 - Every infrastructure change goes through a pull request: Digger plans it and the
   owner approves the `production` environment run before apply.
 - `bootstrap/` is applied from the owner's laptop only, never by the pipeline.
+- The one-time `tofu import` into `stacks/oci` also runs from the owner's laptop,
+  through `stacks/oci/run.sh` (see README). Agents cannot run it: it needs the
+  state passphrase.
 - A plan that replaces or destroys either VM is a stop: report it, do not apply.
 - Never open port 6443 or any other inbound port on your own; ingress goes through
   Cloudflare tunnels. Show the owner any security list or firewall change first.
