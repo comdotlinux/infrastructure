@@ -73,6 +73,8 @@ jobs:
         run: scripts/digger-guard.test.sh
       - name: approval-timeout self-test
         run: scripts/approval-timeout.test.sh
+      - name: approval-watcher self-test
+        run: scripts/approval-watcher.test.sh
       - name: github-env self-test
         run: bootstrap/state/github-env.test.sh
       - name: vm-env self-test

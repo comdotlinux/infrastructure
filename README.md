@@ -14,8 +14,8 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | Part                                                                           | Status                                                                                                                                           |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Repository, CI lint and secret scan (`ci.yml`)                                 | built                                                                                                                                            |
-| Digger workflow, guard job, spec masking, OPA access policy, OIDC login script | run: plan and apply on a pull request; guard refused outsiders and forks. Not yet seen: OPA policy refusing a non-owner, the guard's run summary |
-| Approval timeout: cancels Digger runs waiting over 60 minutes                  | written, tested with stubs; not yet run                                                                                                          |
+| Digger workflow, guard job, spec masking, OPA access policy, OIDC login script | run: plan and apply on a pull request; guard refused outsiders and forks. Not yet seen: OPA policy refusing a non-owner                          |
+| Approval timeout: watcher job cancels a run whose approval waits 60 minutes    | watcher written, tested with stubs; not yet run. Scheduled net: works when started by hand; its schedule has not fired                           |
 | `bootstrap/state`: state bucket, S3 key user, OIDC trust                       | applied; OIDC login and state access used by pipeline plan and apply                                                                             |
 | `bootstrap/state`: Oracle Vault secret store, vault quota                      | applied; holds no secrets yet                                                                                                                    |
 | `bootstrap/state/github-env.sh`: sets and rotates the pipeline secrets         | `push` run: `production` holds 13 secrets. `rotate-*` not yet run                                                                                |
@@ -84,11 +84,12 @@ flowchart LR
 
 ```text
 .github/workflows/ci.yml              lint, validate, gitleaks; no secrets
-.github/workflows/digger_workflow.yml Digger jobs: guard, OCI login, cloudflared, plan/apply
-.github/workflows/approval-timeout.yml every 15 min: cancels Digger runs waiting over 60 min
+.github/workflows/digger_workflow.yml Digger jobs: guard, approval watcher, OCI login, cloudflared, plan/apply
+.github/workflows/approval-timeout.yml every 15 min: cancels Digger runs waiting over 60 min (second net)
 digger.yml                            Digger projects
 docs/                                 operator details, linked from AGENTS.md
 scripts/approval-timeout.sh           cancels Digger runs waiting over 60 min (+ self-test)
+scripts/approval-watcher.sh           cancels its own run if the approval waits 60 min (+ self-test)
 scripts/digger-guard.sh               App bot or owner run, owner-only, no forks, PR head only (+ self-test)
 scripts/digger-mask.sh                masks the Digger job token and backend hostname
 scripts/oci-oidc-login.sh             GitHub OIDC token -> OCI session token
@@ -141,7 +142,7 @@ Built (in this repository, checked on every pull request):
 
 - **`ci.yml`**: gitleaks over the full history, `tofu fmt` and `tofu validate` per
   directory, shellcheck plus offline self-tests of the fork guard, the approval
-  timeout, the laptop helpers and the k3s install script, actionlint,
+  timeout and watcher, the laptop helpers and the k3s install script, actionlint,
   zizmor (GitHub Actions static analysis, pedantic) and checkov (IaC
   misconfiguration scan). Deliberate checkov exceptions carry an inline reason.
 - **Workflows**: empty or read-only top-level permissions with per-job minimums,

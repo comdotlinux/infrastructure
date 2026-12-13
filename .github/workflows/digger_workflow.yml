@@ -2,7 +2,7 @@
 # workflow_dispatch on the pull request's head branch, so this file is read from that
 # branch, not from main. Only accounts with write access can create or change branches
 # in this repository (fork pull requests live in the fork), and merged branches are
-# deleted automatically. The guard, mask, login and arm1-ssh scripts below always come
+# deleted automatically. The guard, watcher, mask, login and arm1-ssh scripts below always come
 # from main.
 #
 # Guards, in order:
@@ -51,6 +51,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DIGGER_APP_BOT: ${{ vars.DIGGER_APP_BOT }}
+
+  # Cancels this run if the `production` approval is still pending 60 minutes after
+  # the watcher starts; exits as soon as nothing is pending (scripts/approval-watcher.sh
+  # from the default branch). No environment, no secrets.
+  approval-watcher:
+    name: Approval watcher
+    needs: guard
+    runs-on: ubuntu-24.04
+    # 60 minutes of polling, one last call and the cancel.
+    timeout-minutes: 70
+    permissions:
+      actions: write # read pending deployments, cancel this run
+      contents: read # trusted checkout
+    steps:
+      - name: Check out default branch for the watcher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Cancel the run if the approval waits 60 minutes
+        run: scripts/approval-watcher.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   digger-job:
     name: Digger

@@ -94,21 +94,52 @@ fork check and no commenter permission check; these guards are ours:
    `oci-token-exchange`, and the session token lasts one hour. The prefix is the
    repository's `sub_claim_prefix` (variable `github_oidc_subject_prefix`); with
    GitHub's immutable subjects it carries the owner and repository ids.
-6. **Approval timeout** (`.github/workflows/approval-timeout.yml`,
-   `scripts/approval-timeout.sh`): GitHub keeps a run waiting for approval for up to
-   30 days, but the guard job checked the pull request head only when the run
-   started. Every 15 minutes this workflow cancels Digger runs in status `waiting`
-   that were created more than 60 minutes ago. A re-run of a Digger run older than
-   1 hour is cancelled at the next tick; comment `digger plan` or `digger apply`
-   again on the pull request to get a new run. It re-reads each run just before the
-   cancel and skips it unless it is still `waiting`; a small window remains in which
-   a run approved at that moment is cancelled. It cancels; it cannot reject a review. Scheduled runs can start
-   late, so the effective limit is about 60 to 80 minutes. GitHub disables scheduled
-   workflows in a public repository after 60 days without repository activity.
-   After a cancel, comment `digger plan` or `digger apply` again. A cancelled run
-   may leave the pull request's Digger lock held (not observed yet); to release it,
-   comment `digger unlock` on that pull request or close it. Written, tested with
-   stubs (`scripts/approval-timeout.test.sh`); not yet run.
+6. **Approval timeout**: GitHub keeps a run waiting for approval for up to 30 days,
+   but the guard job checked the pull request head only when the run started.
+   - **Watcher** (job `approval-watcher` in `digger_workflow.yml`,
+     `scripts/approval-watcher.sh` from the default branch): starts after the guard,
+     next to `digger-job`, with only `actions: write` and `contents: read`, no
+     environment and no secrets. Every 60 seconds it reads
+     `GET /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments` ("Get all
+     deployment environments for a workflow run that are waiting for protection
+     rules to pass. Anyone with read access to the repository can use this
+     endpoint."). Once the list is empty (approved, rejected, or the job skipped)
+     it exits; an empty first answer is checked once more a minute later, in case
+     GitHub had not yet registered the approval. If the approval is still pending 60 minutes after the watcher
+     started, it cancels the run and prints `cancelled run <id>, waiting <n> min`. An
+     API error cancels nothing; it asks again on the next tick, and if the state is
+     still unknown after the hour the job fails without cancelling. The hour counts
+     from the watcher's start: each run attempt has its own watcher, and in that
+     attempt the guard has just re-checked the pull request head.
+   - While the watcher runs, the run should list as `in_progress`, not `waiting`
+     (not observed yet), so the scheduled net below sees it only once the watcher
+     has ended. The watcher ends within about two minutes of the approval. Digger's commit statuses come from `digger-job`,
+     not from the watcher. A cancelled run shows as cancelled, and `digger-job`
+     never starts. A failed watcher marks the run failed even if `digger-job`
+     succeeded. The workflow has no `concurrency` group, so the watcher holds
+     nothing back. `timeout-minutes: 70` on the watcher covers the hour;
+     `timeout-minutes: 30` on `digger-job` counts only from its approval.
+   - Cost: none. GitHub's billing page lists "Standard GitHub-hosted runners in
+     public repositories" as usage that "remains free".
+   - Digger dispatches the workflow on the pull request's branch, so a pull request
+     opened before the watcher reached `main` runs the old workflow, without a
+     watcher, until it is rebased or merged with `main`.
+   - "Re-run failed jobs" on a cancelled run re-runs `digger-job` but not the
+     watcher, which succeeded; the scheduled workflow below still covers that run.
+   - **Scheduled second net** (`.github/workflows/approval-timeout.yml`,
+     `scripts/approval-timeout.sh`): every 15 minutes it cancels Digger runs in
+     status `waiting` created more than 60 minutes ago. It re-reads each run just
+     before the cancel and skips it unless it is still `waiting`; a small window
+     remains in which a run approved at that moment is cancelled. GitHub has not
+     fired its schedule once so far; started by hand it works. GitHub disables
+     scheduled workflows in a public repository after 60 days without repository
+     activity.
+   - Either way the run is cancelled; a token cannot reject a review. After a
+     cancel, comment `digger plan` or `digger apply` again. A cancelled run may
+     leave the pull request's Digger lock held (not observed yet); to release it,
+     comment `digger unlock` on that pull request or close it.
+   - Watcher: written, tested with stubs (`scripts/approval-watcher.test.sh`); not
+     yet run.
 
 The backend hostname must be in a Cloudflare zone with **Bot Fight Mode off**. With
 it on, Cloudflare answers the Digger CLI on the GitHub runner with 403 before the
