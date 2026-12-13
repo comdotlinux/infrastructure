@@ -44,5 +44,5 @@ if [[ ! -f secrets.env ]]; then
 fi
 [[ $(stat -c %a secrets.env) == 600 ]] || { echo "secrets.env must be mode 600" >&2; exit 1; }
 docker compose --env-file secrets.env up -d
-docker compose ps
+docker compose --env-file secrets.env ps
 free -m
