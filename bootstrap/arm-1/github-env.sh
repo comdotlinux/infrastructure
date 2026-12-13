@@ -48,12 +48,12 @@ value() { # source
 # Over the owner's own SSH session, not through the tunnel. Type and key only: the
 # comment names the host. The owner compares the fingerprint with the VM console.
 read_host_key() {
-  host_key=$(ssh -o ControlPath=none "$ARM1_SSH" cat /etc/ssh/ssh_host_ed25519_key.pub |
+  host_key=$(ssh -n -o ControlPath=none "$ARM1_SSH" cat /etc/ssh/ssh_host_ed25519_key.pub |
     awk '$1 == "ssh-ed25519" { printf "%s %s", $1, $2 }') || die "cannot read the host key"
   [[ -n $host_key ]] || die "arm-1 has no Ed25519 host key"
   echo "host key to pin: $(ssh-keygen -lf - <<<"$host_key")"
   echo "compare it with the VM console: sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"
-  read -rp "Same fingerprint? [y/N] " answer
+  read -rp "Same fingerprint? [y/N] " answer || true # end of input counts as no
   [[ $answer == y ]] || die "host key not confirmed, nothing set"
 }
 

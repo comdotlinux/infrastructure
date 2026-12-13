@@ -29,6 +29,7 @@ cat >"$tmp/bin/ssh" <<'EOF'
 if [[ $1 == -Q ]]; then echo mlkem768x25519-sha256; exit 0; fi
 if [[ $* == *"cat /etc/ssh/ssh_host_ed25519_key.pub" ]]; then
   echo "$*" >>"$LOG/ssh.args"
+  [[ $1 == -n ]] || cat >/dev/null # like real ssh: without -n it eats the prompt's answer
   cat "$FAKE_HOST_PUB"
   exit 0
 fi
