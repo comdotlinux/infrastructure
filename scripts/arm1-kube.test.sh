@@ -54,7 +54,6 @@ contexts:
   name: default
 current-context: default
 kind: Config
-preferences: {}
 users:
 - name: default
   user:
@@ -146,7 +145,6 @@ contexts:
   name: default
 current-context: default
 kind: Config
-preferences: {}
 users:
 - name: default
   user:
@@ -164,7 +162,9 @@ FAKE_KUBECONFIG="$ca_in_user"$'\n    certificate-authority-data: Q0E=' check 1 "
 no_env
 FAKE_KUBECONFIG="${good/certificate-authority-data: Q0E=/certificate-authority-data:}" check 1 "CA value empty"
 no_env
-FAKE_KUBECONFIG="${good/preferences: \{\}/preferences: {colors: true}}" check 1 "flow value in the layout"
+FAKE_KUBECONFIG="${good/kind: Config/kind: Config$'\n'preferences: \{\}}" check 1 "preferences line, which k3s does not write"
+no_env
+FAKE_KUBECONFIG="${good/current-context: default/current-context: {default: x\}}" check 1 "flow value in the layout"
 no_env
 FAKE_KUBECONFIG="${good/client-key-data: S0VZ/client-key-data: S0VZ$'\r'    exec:}" check 1 "carriage return inside a value"
 no_env
