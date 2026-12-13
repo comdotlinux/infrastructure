@@ -20,6 +20,8 @@ locals {
 # Always Free: 10 GB Standard tier on a paid account. State files are a few kB.
 
 resource "oci_objectstorage_bucket" "state" {
+  #checkov:skip=CKV_OCI_7:No consumer for object events; Events rules would add moving parts for nothing
+  #checkov:skip=CKV_OCI_9:State is encrypted client-side by OpenTofu (aes_gcm) before upload; Oracle-managed key at rest suffices
   compartment_id = var.tenancy_ocid
   namespace      = local.namespace
   name           = var.state_bucket_name
@@ -75,9 +77,12 @@ resource "oci_identity_policy" "state_s3" {
   compartment_id = var.tenancy_ocid
   name           = "tofu-state-s3"
   description    = "State bucket access for the S3 key holder"
+  # Only what the s3 backend needs. OBJECT_DELETE is for the `use_lockfile` lock
+  # object; on a versioned bucket it only adds a delete marker. No
+  # OBJECT_VERSION_DELETE, so this key cannot destroy state history.
   statements = [
-    "Allow any-user to read buckets in tenancy where all {request.user.id = '${oci_identity_domains_user.state_s3.ocid}', target.bucket.name = '${var.state_bucket_name}'}",
-    "Allow any-user to manage objects in tenancy where all {request.user.id = '${oci_identity_domains_user.state_s3.ocid}', target.bucket.name = '${var.state_bucket_name}'}",
+    "Allow any-user to {BUCKET_INSPECT, BUCKET_READ} in tenancy where all {request.user.id = '${oci_identity_domains_user.state_s3.ocid}', target.bucket.name = '${var.state_bucket_name}'}",
+    "Allow any-user to {OBJECT_INSPECT, OBJECT_READ, OBJECT_CREATE, OBJECT_OVERWRITE, OBJECT_DELETE} in tenancy where all {request.user.id = '${oci_identity_domains_user.state_s3.ocid}', target.bucket.name = '${var.state_bucket_name}'}",
   ]
 }
 
@@ -88,12 +93,25 @@ resource "oci_identity_domains_user" "github_ci" {
   schemas = [
     "urn:ietf:params:scim:schemas:core:2.0:User",
     "urn:ietf:params:scim:schemas:oracle:idcs:extension:user:User",
+    "urn:ietf:params:scim:schemas:oracle:idcs:extension:capabilities:User",
   ]
   user_name   = "github-ci"
   description = "Impersonated by GitHub Actions through the identity propagation trust"
 
   urnietfparamsscimschemasoracleidcsextensionuser_user {
     service_user = true
+  }
+
+  # Session tokens from the trust only: no persistent credential can be minted.
+  urnietfparamsscimschemasoracleidcsextensioncapabilities_user {
+    can_use_api_keys                 = false
+    can_use_auth_tokens              = false
+    can_use_console                  = false
+    can_use_console_password         = false
+    can_use_customer_secret_keys     = false
+    can_use_db_credentials           = false
+    can_use_oauth2client_credentials = false
+    can_use_smtp_credentials         = false
   }
 }
 
@@ -133,16 +151,25 @@ resource "oci_identity_domains_identity_propagation_trust" "github" {
   }
 }
 
-# Milestone 1 scope: what stacks/oci manages. Widen in the PR that needs it.
+# Milestone 1 scope: exactly what stacks/oci reads and updates, nothing it could use
+# to create or delete. Every resource of that stack lives in the root compartment,
+# and quotas and budgets are tenancy-level, so `in tenancy` is the narrowest scope;
+# the resource types and permissions do the narrowing. No object storage, vault or
+# IAM access. Widen in the pull request that needs it.
 resource "oci_identity_policy" "github_ci" {
   compartment_id = var.tenancy_ocid
   name           = "github-ci"
   description    = "Permissions of the GitHub Actions service user"
   statements = [for s in [
-    "read all-resources in tenancy",
-    "manage instance-family in tenancy",
-    "manage virtual-network-family in tenancy",
-    "manage quota in tenancy",
-    "manage usage-budgets in tenancy",
-  ] : "Allow any-user to ${s} where request.user.id = '${oci_identity_domains_user.github_ci.ocid}'"]
+    # Instances: read (incl. VNIC and volume attachments), update in place only.
+    ["read instance-family in tenancy", ""],
+    ["{INSTANCE_UPDATE} in tenancy", ""],
+    # VCN, subnet, security list: read, update in place only.
+    ["read virtual-network-family in tenancy", ""],
+    ["{VCN_UPDATE, SUBNET_UPDATE, SECURITY_LIST_UPDATE} in tenancy", ""],
+    # Quota policies: read and update, no create or delete.
+    ["{QUOTA_INSPECT, QUOTA_READ, QUOTA_UPDATE} in tenancy", ""],
+    # Budget and alert rules: everything except deleting them.
+    ["manage usage-budgets in tenancy", ", request.operation != 'DeleteBudget', request.operation != 'DeleteAlertRule'"],
+  ] : "Allow any-user to ${s[0]} where all {request.user.id = '${oci_identity_domains_user.github_ci.ocid}'${s[1]}}"]
 }

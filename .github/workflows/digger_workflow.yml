@@ -10,7 +10,7 @@
 #   4. OCI accepts the OIDC token only for repo:<this repo>:environment:production.
 name: Digger Workflow
 
-on:
+on: # zizmor: ignore[concurrency-limits] a group would drop queued Digger jobs; Digger PR locks serialise state access
   workflow_dispatch:
     inputs:
       spec:
@@ -24,6 +24,7 @@ permissions: {}
 
 jobs:
   digger-job:
+    name: Digger
     runs-on: ubuntu-24.04
     environment: production
     permissions:
@@ -31,19 +32,33 @@ jobs:
       actions: write # plan persistence as artifacts
       id-token: write # GitHub OIDC token for OCI
       pull-requests: write # plan and apply comments
-      issues: read
-      statuses: write
+      issues: read # Digger checks whether a number is a PR or an issue
+      statuses: write # Digger sets commit statuses
     steps:
+      # Workspace for Digger, which later fetches and checks out the job's commit.
+      # Checking out runs no code. The repository is public, so no credentials are
+      # needed for that fetch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Guard and login scripts always come from the default branch, never from the
+      # dispatched ref or the pull request.
+      - name: Check out default branch for the guard
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .trusted
+          persist-credentials: false
 
       - name: Guard - refuse fork pull requests
-        run: scripts/digger-guard.sh
+        run: .trusted/scripts/digger-guard.sh
         env:
           DIGGER_SPEC: ${{ inputs.spec }}
           GH_TOKEN: ${{ github.token }}
 
       - name: OCI login (GitHub OIDC to session token)
-        run: scripts/oci-oidc-login.sh
+        run: .trusted/scripts/oci-oidc-login.sh
         env:
           OCI_DOMAIN_URL: ${{ secrets.OCI_DOMAIN_URL }}
           OCI_CLIENT_ID: ${{ secrets.OCI_CLIENT_ID }}
