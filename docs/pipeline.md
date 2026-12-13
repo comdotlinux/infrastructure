@@ -26,9 +26,11 @@ run `tofu plan` and `tofu apply`. Status: written, not yet run.
 Digger settings (`digger.yml`): pull request locks, apply only when the pull request
 is mergeable and not diverged, no apply after merge, no draft pull requests.
 
-Plans run with `-concise`, so the public job log has no
+Plans and applies run with `-concise`, so the public job log has no
 "Refreshing state... [id=...]" line per resource. Known exception: the plan comment
 shows the provider-computed `id` (an OCID) of each resource that the plan changes.
+`-concise` for apply is not yet verified on a real run; the logs of earlier apply
+runs already contain those lines with resource ids.
 
 ## Guards, in order
 

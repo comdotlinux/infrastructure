@@ -112,6 +112,8 @@ jobs:
           # No "Refreshing state... [id=...]" lines: they print the OCID of every
           # resource in the public job log.
           TF_CLI_ARGS_plan: -concise
+          # Same for apply: the first apply printed those lines for every resource.
+          TF_CLI_ARGS_apply: -concise
           # Stack variables, all `sensitive` in the code.
           TF_VAR_state_passphrase: ${{ secrets.STATE_PASSPHRASE }}
           TF_VAR_region: ${{ secrets.OCI_REGION }}
