@@ -130,8 +130,8 @@ tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.
   [secrets-and-rotation.md](secrets-and-rotation.md#arm-1-ci-access).
 - `scripts/arm1-ssh.sh`: opens SSH through the tunnel; `stacks/k3s` runs it in the
   Digger job ([k3s.md](k3s.md)).
-- `scripts/arm1-kube.sh`: opens the k3s API through the tunnel for the `platform`
-  Digger job ([platform.md](platform.md)).
+- `scripts/arm1-kube.sh`: opens the k3s API through the tunnel for a Digger job; not
+  yet run ([k3s.md](k3s.md#kubeconfig-for-later-stacks)).
 
 `arm-1.vars` exports `TF_VAR_cloudflare_account_id`, `TF_VAR_cloudflare_zone_id`,
 `TF_VAR_team_name` (the Zero Trust team name), `TF_VAR_ssh_hostname`,

@@ -138,7 +138,8 @@ jobs:
 
       # Only for the platform project: the Kubernetes API on 127.0.0.1:6443 through the
       # tunnel, and KUBE_CONFIG_PATH for the helm provider (scripts/arm1-kube.sh from
-      # the default branch). The kubeconfig stays in a file under $RUNNER_TEMP.
+      # the default branch). The kubeconfig stays in a file under $RUNNER_TEMP. Inert
+      # until digger.yml has a project named platform; not yet run.
       - name: Kubernetes API for stacks/platform
         if: fromJSON(inputs.spec).job.projectName == 'platform'
         run: |

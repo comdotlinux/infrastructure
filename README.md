@@ -23,7 +23,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | `bootstrap/arm-1`: CI tunnel to arm-1 (SSH, k3s API), Access service token     | applied from the laptop; SSH through the tunnel used from the laptop and a GitHub runner                                                         |
 | `stacks/oci`: existing VMs, network, quotas, budget                            | imported from the laptop; planned and applied through the pipeline, no changes                                                                   |
 | `stacks/k3s`: k3s on arm-1 over the CI tunnel, firewall rules for pods         | planned and applied through the pipeline: k3s v1.37.3+k3s1, node Ready; upgrade not yet run                                                      |
-| `stacks/platform`: cert-manager, CloudNativePG operator, Barman Cloud Plugin   | written, tested offline; not yet applied. Its first plan needs `scripts/arm1-kube.sh` on `main`                                                  |
+| `stacks/platform`: cert-manager, CloudNativePG operator, Barman Cloud Plugin   | written, tested offline; not yet applied                                                                                                         |
 | CloudNativePG database, authentik, Google sign-in (milestone 2)                | planned                                                                                                                                          |
 
 ## Architecture
@@ -100,7 +100,7 @@ scripts/digger-guard.sh               App bot or owner run, owner-only, no forks
 scripts/digger-mask.sh                masks the Digger job token and backend hostname
 scripts/oci-oidc-login.sh             GitHub OIDC token -> OCI session token
 scripts/arm1-ssh.sh                   SSH to arm-1 through tunnel and Access (+ self-test); used by stacks/k3s
-scripts/arm1-kube.sh                  k3s API through tunnel and Access for the job (+ self-test); stacks/platform
+scripts/arm1-kube.sh                  k3s API through tunnel and Access for a Digger job (+ self-test); not yet run
 bootstrap/state/                      laptop: state bucket, S3 key user, OIDC trust, Vault secret store
 bootstrap/state/github-env.sh         laptop: sets and rotates the production environment secrets
 bootstrap/micro-1/                    laptop + VM: tunnel, DNS, Digger backend
@@ -187,8 +187,7 @@ None are in this repository. Every OpenTofu variable or output that carries one 
 - **GitHub `production` environment**: the 13 values a Digger job needs before it
   can reach OCI (three real secrets, the rest identifiers kept out of public logs),
   set by `bootstrap/state/github-env.sh`. Seven more for CI access to arm-1, read by
-  the Digger job for `stacks/k3s` and `stacks/platform` (`bootstrap/arm-1/github-env.sh`,
-  run).
+  the Digger job for `stacks/k3s` (`bootstrap/arm-1/github-env.sh`, run).
 - **Oracle Vault** (`bootstrap/state`, applied, empty): every other secret, in a free
   shared vault with a software-protected key.
 - `micro-1` keeps its own local `secrets.env`.

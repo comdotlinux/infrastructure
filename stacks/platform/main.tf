@@ -14,8 +14,11 @@ provider "helm" {}
 locals {
   # Upstream releases on 2026-12-13, every image multi-arch with linux/arm64.
   cert_manager_version = "v1.21.3" # cert-manager v1.21.3
-  cnpg_chart_version   = "0.30.0"  # CloudNativePG operator 1.31.0
-  barman_chart_version = "0.9.0"   # Barman Cloud Plugin v0.16.0
+  # OCI manifest digest of the chart at that tag; Helm refuses the chart if the tag
+  # points elsewhere (docs/platform.md, "Chart integrity").
+  cert_manager_digest  = "sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240"
+  cnpg_chart_version   = "0.30.0" # CloudNativePG operator 1.31.0
+  barman_chart_version = "0.9.0"  # Barman Cloud Plugin v0.16.0
 }
 
 # The Barman Cloud Plugin requires cert-manager for the TLS between the operator and
@@ -23,7 +26,7 @@ locals {
 resource "helm_release" "cert_manager" {
   name             = "cert-manager"
   repository       = "oci://quay.io/jetstack/charts"
-  chart            = "cert-manager"
+  chart            = "cert-manager@${local.cert_manager_digest}"
   version          = local.cert_manager_version
   namespace        = "cert-manager"
   create_namespace = true

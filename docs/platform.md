@@ -39,48 +39,25 @@ Order: the plugin's release depends on cert-manager. In `digger.yml` the project
 `platform` plan.
 
 Upgrade: change a version in `stacks/platform/main.tf` in a pull request. The plan
-shows the release updated; the apply upgrades it with `helm upgrade`. Chart versions
-are pinned, but the charts are not checked by digest or signature.
+shows the release updated; the apply upgrades it with `helm upgrade`. For
+cert-manager, change the digest with the version ([Chart integrity](#chart-integrity)).
 
 ## How the job reaches the Kubernetes API
 
-The Digger job runs `scripts/arm1-kube.sh` (from the default branch) only when the job's
-project is `platform` (`fromJSON(inputs.spec).job.projectName`):
+For the `platform` project only, the Digger job runs `scripts/arm1-kube.sh` from the
+default branch before the Digger step: `cloudflared access tcp` to `127.0.0.1:6443`,
+the k3s kubeconfig copied over SSH into a mode 600 file under `$RUNNER_TEMP` and
+checked against the layout k3s writes, and `KUBE_CONFIG_PATH` for the helm provider,
+whose `provider` block is empty. Steps, checks and security properties:
+[k3s.md](k3s.md#kubeconfig-for-later-stacks).
 
-1. It starts `cloudflared access tcp --hostname <kube hostname> --url 127.0.0.1:6443`
-   in the background. cloudflared reads the Access service token from
-   `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`; the SSH private key is
-   removed from its environment. The route on the other side is the `arm-1-ci`
-   tunnel's `tcp://localhost:6443` ([bootstrap.md](bootstrap.md#bootstraparm-1)).
-   The script fails if the port is already taken or cloudflared stops.
-2. It reads `/etc/rancher/k3s/k3s.yaml` over `scripts/arm1-ssh.sh` with `sudo -n cat`
-   into `$RUNNER_TEMP/kubeconfig`, mode 600. k3s writes the server as
-   `https://127.0.0.1:6443`, and the API certificate is valid for `127.0.0.1`
-   (`tls-san`), so the file is used unchanged. The script fails unless it has exactly
-   one server, that one, a `certificate-authority-data` and no
-   `insecure-skip-tls-verify`.
-3. It appends `KUBECONFIG` and `KUBE_CONFIG_PATH` (the path) to `$GITHUB_ENV`. The helm
-   provider reads `KUBE_CONFIG_PATH`; its `provider` block is empty.
-
-Security properties:
-
-- The kubeconfig holds k3s's admin client certificate: whoever runs the job is
-  cluster admin for that job. It is a file under `$RUNNER_TEMP`, on a GitHub-hosted
-  runner that is discarded after the job. It never goes into a variable, an argument,
-  the log, the plan, the state or an artifact.
-- The API's TLS is end to end between the helm provider and the API server, verified
-  against the cluster CA from the kubeconfig; the tunnel carries it as TCP.
-- The tunnel opens only with the Access service token, and cloudflared on arm-1 checks
-  that token too. No port on arm-1 is opened.
-- Post-quantum: the `access tcp` client connects to Cloudflare's edge with Go's default
-  TLS settings (cloudflared 2026.12.0, `carrier/websocket.go`: no `TLSClientConfig`
-  of its own), which offer the hybrid `X25519MLKEM768` first and fall back to
-  classical key agreement. It has no flag to require it, unlike the tunnel's
-  `--post-quantum`. arm-1's tunnel runs with `--post-quantum`.
-- What the script prints names neither the host nor the kubeconfig. cloudflared and ssh
-  messages go to `$RUNNER_TEMP/arm1-kube.log`, which is never printed.
-- The step runs for the `platform` project only; the `ARM1_*` secrets reach the Digger
-  step of every project, as before ([pipeline.md](pipeline.md#projects)).
+The kubeconfig holds k3s's admin client certificate, so the job is cluster admin.
+The script keeps the file out of the log, arguments and `$GITHUB_ENV`. It stays out
+of the plan, the state and the pull request comments only as long as the stack code
+does not read it: OpenTofu code in a pull request runs with the same file on the
+same runner. Before approving a `platform` run, the owner checks the diff for
+`file(`, `external`, `local_file`, `local-exec`, and for an `exec` block in the
+helm provider configuration.
 
 ## What is public
 
@@ -88,12 +65,20 @@ The plan comment shows each release's name, namespace, chart, version and values
 (replicas and resources): no identifier and no secret. The helm provider stores the
 release's values and metadata in the state, which is encrypted.
 
-## First plan
+## Chart integrity
 
-The workflow file comes from the pull request's branch, but `arm1-kube.sh` from the
-default branch. Until the script is on `main`, the step fails with "scripts/arm1-kube.sh
-is not on the default branch yet", and so does a `platform` plan. `stacks/k3s` avoided
-this because `arm1-ssh.sh` was merged with `bootstrap/arm-1` first.
+- cert-manager comes from an OCI registry and is pinned by digest:
+  `chart = "cert-manager@sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240"`,
+  with `version = "v1.21.3"` kept. Helm (v3.20.2 in helm provider 3.3.0,
+  `pkg/registry/client.go`, `ValidateReference`) pulls by digest and fails with
+  "chart reference digest mismatch" if the tag `v1.21.3` points elsewhere.
+- The two CloudNativePG charts come from a classic Helm repository, which cannot be
+  pinned by digest in `helm_release`. Their archives on 2026-12-13, equal to the
+  `digest` in the repository's `index.yaml`:
+  - `cloudnative-pg-0.30.0.tgz`:
+    `993da831f6ef8dd38b8d22da88a4c21fc4d5a520c02a1ceee4cde4f593e77c3c`
+  - `plugin-barman-cloud-0.9.0.tgz`:
+    `7fb78e89f25c18737e5649ae3c5e840065052f89757d541eaf310a1706ebd7dd`
 
 ## PostgreSQL version for the database
 
@@ -107,3 +92,5 @@ authentik 2026.11 documents PostgreSQL 14 to 18. The newest major both support i
 - `scripts/arm1-kube.sh` against the real tunnel and API (offline self-test only).
 - That cloudflared keeps running between the step that starts it and the Digger step.
 - cert-manager on Kubernetes 1.37.
+- The digest reference through the helm provider: read from its source and pulled
+  with the helm CLI, not yet run by the provider.
