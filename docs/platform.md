@@ -1,9 +1,9 @@
 # Database platform
 
 `stacks/platform` installs the operators that the authentik database will need into
-the k3s cluster on arm-1 ([k3s.md](k3s.md)), as Helm releases. Status: written,
-tested offline (`tofu validate`, the `scripts/arm1-kube.sh` self-test); not yet
-applied.
+the k3s cluster on arm-1 ([k3s.md](k3s.md)), as Helm releases. Status: planned and
+applied through Digger on a pull request (2026-12-13): "Apply complete! Resources: 3
+added, 0 changed, 0 destroyed." What was checked: [Tested](#tested).
 
 ## What it installs
 
@@ -86,11 +86,30 @@ For `stacks/authentik` (planned): CloudNativePG publishes PostgreSQL 19 images
 (`ghcr.io/cloudnative-pg/postgresql:19.0-standard-trixie`, with `linux/arm64`), but
 authentik 2026.11 documents PostgreSQL 14 to 18. The newest major both support is 18.
 
+## Tested
+
+On 2026-12-13, through Digger on a pull request:
+
+- The first plan failed closed at the kube step: "the kubeconfig does not have the
+  layout k3s writes". The layout taken from the k3s source had a `preferences:`
+  line that the real `k3s.yaml` lacks; fixed in the script, confirmed against the
+  VM by key names only. The second plan ("3 to add, 0 to change, 0 to destroy") and
+  the apply then succeeded. The kube step logged
+  `arm1-kube.sh: Kubernetes API on 127.0.0.1:6443, kubeconfig in $RUNNER_TEMP`.
+- The helm provider pulled the digest-pinned cert-manager chart.
+- On the node afterwards: the pods `cert-manager`, `cert-manager-cainjector`,
+  `cert-manager-webhook`, `cnpg-cloudnative-pg` and `plugin-barman-cloud` Running;
+  the certificates `barman-cloud-client` and `barman-cloud-server` Ready; no Service
+  other than `ClusterIP`; no PersistentVolume or claim; no pod with `hostNetwork` or
+  a `hostPort`. From outside, ports 6443, 10250, 80 and 443 closed.
+- cert-manager v1.21.3 runs on Kubernetes 1.37.3, beyond its upstream test matrix,
+  which ends at 1.36.
+- The public logs of both runs held no OCID, hostname, key material or kubeconfig
+  field.
+
 ## Not yet tested
 
-- Anything against the cluster: the plan, the install, the releases running.
-- `scripts/arm1-kube.sh` against the real tunnel and API (offline self-test only).
-- That cloudflared keeps running between the step that starts it and the Digger step.
-- cert-manager on Kubernetes 1.37.
-- The digest reference through the helm provider: read from its source and pulled
-  with the helm CLI, not yet run by the provider.
+- A chart upgrade by a version bump.
+- A database cluster and backups (`stacks/authentik`, planned).
+- Whether `cloudflared access tcp` negotiated the hybrid post-quantum key exchange
+  with Cloudflare's edge.

@@ -106,7 +106,7 @@ the GitHub App and install the access policy; see
 Applied from the laptop (2026-12-13), tested with stubs. It makes the one path
 through which GitHub-hosted runners reach arm-1 without an inbound port: SSH now (k3s
 install and upgrades by `stacks/k3s`; the install has run), the k3s API for
-`stacks/platform` (not yet run).
+`stacks/platform` (has run).
 Without the service token both hostnames answer 401. Login and sudo through the
 tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.1.
 

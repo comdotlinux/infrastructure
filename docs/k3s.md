@@ -143,7 +143,8 @@ rules above and Docker's chains.
 
 `scripts/arm1-kube.sh`, for `stacks/platform` ([platform.md](platform.md)) and the
 stacks after it.
-Written, tested with stubs (`scripts/arm1-kube.test.sh`); not yet run. The Digger job
+Tested with stubs (`scripts/arm1-kube.test.sh`) and run for the `stacks/platform` plan
+and apply on 2026-12-13 ([platform.md](platform.md#tested)). The Digger job
 runs it from `.trusted` only when the job's project is `platform`
 (`fromJSON(inputs.spec).job.projectName`). No kubeconfig is stored in state, outputs
 or GitHub secrets.
@@ -230,12 +231,14 @@ On 2026-12-13, through Digger on a pull request:
 - From outside, ports 6443, 10250, 80, 443 and one port in the NodePort range are
   closed.
 - `scripts/arm1-ssh.sh` from a GitHub-hosted runner through the tunnel.
+- `scripts/arm1-kube.sh`: the k3s API through the tunnel for the `stacks/platform`
+  plan and apply, after the layout fix ([platform.md](platform.md#tested)).
 - The apply log held no OCIDs, no hostnames and no `Refreshing state` lines.
 
 ## Not yet tested
 
 - A k3s upgrade by a version bump.
-- The kubeconfig path for later stacks (`scripts/arm1-kube.sh`, written, not yet run).
+- Whether `cloudflared access tcp` negotiated the hybrid post-quantum key exchange.
 - Workloads in the cluster. Pod-to-service traffic under the narrowed rules is so far
   shown only by the system pods running: CoreDNS, metrics-server, Traefik and
   local-path-provisioner. Not checked: that `cni0` is the bridge name on arm-1.
