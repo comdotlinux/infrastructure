@@ -1,0 +1,27 @@
+# Values for the GitHub Environment `production`. Read them locally with
+# `tofu output -raw <name>` and paste them into `gh secret set`; never commit them.
+
+output "s3_endpoint" {
+  value     = "https://${local.namespace}.compat.objectstorage.${var.region}.oraclecloud.com"
+  sensitive = true
+}
+
+output "s3_access_key_id" {
+  value     = oci_identity_domains_customer_secret_key.state_s3.access_key
+  sensitive = true
+}
+
+output "s3_secret_access_key" {
+  value     = oci_identity_domains_customer_secret_key.state_s3.secret_key
+  sensitive = true
+}
+
+output "oidc_client_id" {
+  value     = oci_identity_domains_app.github_oidc.name
+  sensitive = true
+}
+
+output "oidc_client_secret" {
+  value     = oci_identity_domains_app.github_oidc.client_secret
+  sensitive = true
+}
