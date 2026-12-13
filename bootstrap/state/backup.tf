@@ -13,13 +13,16 @@ locals {
 resource "oci_objectstorage_bucket" "backup" {
   #checkov:skip=CKV_OCI_7:No consumer for object events; the alarms below watch the bucket
   #checkov:skip=CKV_OCI_9:Oracle-managed key at rest; a customer key would need a Vault key for one bucket
-  #checkov:skip=CKV_OCI_8:Versioning off on purpose: the lifecycle rule must free the space it deletes
   compartment_id = var.tenancy_ocid
   namespace      = local.namespace
   name           = local.backup_bucket
   storage_tier   = "Standard"
   access_type    = "NoPublicAccess"
-  versioning     = "Disabled"
+  # A delete with the backup key (no OBJECT_VERSION_DELETE) only makes the object a
+  # previous version, so root on arm-1 cannot wipe the backups; the lifecycle rule
+  # below removes previous versions after 7 days. Once enabled, versioning can only
+  # be suspended, never disabled again.
+  versioning = "Enabled"
 }
 
 # Oracle runs lifecycle rules as the Object Storage service of the region, which needs
@@ -34,8 +37,10 @@ resource "oci_identity_policy" "backup_lifecycle" {
   ]
 }
 
-# A backstop only: CloudNativePG keeps 7 days (retentionPolicy); this rule must stay
-# longer than that retention plus the daily backup interval (docs/authentik.md).
+# Current objects: a backstop only. CloudNativePG keeps 7 days (retentionPolicy); this
+# rule must stay longer than that retention plus the daily backup interval
+# (docs/authentik.md). Previous versions (deleted by CloudNativePG, by this rule or by
+# anyone with the backup key) are kept 7 days for recovery, then deleted for good.
 resource "oci_objectstorage_object_lifecycle_policy" "backup" {
   namespace = local.namespace
   bucket    = oci_objectstorage_bucket.backup.name
@@ -45,6 +50,15 @@ resource "oci_objectstorage_object_lifecycle_policy" "backup" {
     action      = "DELETE"
     target      = "objects"
     time_amount = 14
+    time_unit   = "DAYS"
+    is_enabled  = true
+  }
+
+  rules {
+    name        = "delete-previous-versions-after-7-days"
+    action      = "DELETE"
+    target      = "previous-object-versions"
+    time_amount = 7
     time_unit   = "DAYS"
     is_enabled  = true
   }
@@ -102,6 +116,8 @@ resource "oci_identity_domains_customer_secret_key" "backup_s3" {
 }
 
 # Barman Cloud lists, reads, writes and (for the 7-day retention) deletes objects.
+# Never OBJECT_VERSION_DELETE or BUCKET_UPDATE: this key must not remove previous
+# versions, change the lifecycle rules or suspend versioning.
 resource "oci_identity_policy" "backup_s3" {
   compartment_id = var.tenancy_ocid
   name           = "authentik-backup-s3"

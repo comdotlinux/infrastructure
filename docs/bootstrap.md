@@ -79,15 +79,17 @@ Written, tested with `tofu validate` only; not yet applied. For the database of
 `stacks/authentik` (planned), all on the laptop because the CI
 user has no Object Storage or IAM rights:
 
-- the bucket `authentik-backups`: Standard tier, no public access, versioning off,
-  in the root compartment;
-- a lifecycle rule that deletes objects older than 14 days, and the policy Oracle
-  requires for it (`Allow service objectstorage-<region> to manage object-family`,
-  with the individual permissions of Oracle's "Using Object Lifecycle Management",
-  limited to this bucket by `target.bucket.name`);
+- the bucket `authentik-backups`: Standard tier, no public access, object
+  versioning on, in the root compartment;
+- two lifecycle rules: objects older than 14 days are deleted (they become previous
+  versions), and previous versions are deleted for good 7 days after they became
+  previous. Oracle requires a policy for them (`Allow service
+  objectstorage-<region> to manage object-family`, with the individual permissions
+  of Oracle's "Using Object Lifecycle Management", limited to this bucket by
+  `target.bucket.name`; `OBJECT_VERSION_DELETE` is needed for the second rule);
 - the user `authentik-backup-s3`, built like `tofu-state-s3`, its Customer Secret
   Key, and a policy that lets it list, read, write and delete objects in this bucket
-  only;
+  only. It has neither `OBJECT_VERSION_DELETE` nor `BUCKET_UPDATE`;
 - the Notifications topic `authentik-backups` with an email subscription to
   `TF_VAR_alarm_email` (sensitive, only in `bootstrap.vars`), and two Monitoring
   alarms on it:
@@ -100,7 +102,33 @@ user has no Object Storage or IAM rights:
     is emitted every hour (Oracle, "Object Storage Metrics"); a one-hour window always
     holds the latest value, so the alarm does not flap. The quota is 10 GiB.
 
+Why versioning: the backup key sits in a Secret on arm-1, so root there (the owner,
+and the CI key) could delete every backup with it. In a bucket with versioning on, a
+delete without a version ID only turns the latest version into a previous version
+and adds a delete marker; removing a version needs `OBJECT_VERSION_DELETE`
+([Object Versioning](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/usingversioning.htm):
+"Uploading objects, overwriting existing objects, or deleting objects require the
+regular permissions necessary for those operations. OBJECT_VERSION_DELETE is
+required to delete object versions."). A deleted backup can be recovered for 7 days
+([below](#recovering-deleted-backup-objects)). Barman Cloud 3.20.1 (in the plugin
+sidecar) deletes with `delete_objects` by key only, never with a version ID, and
+lists with `list_objects_v2` (`barman/cloud_providers/aws_s3.py`). In S3 semantics
+its retention deletes therefore leave delete markers and previous versions, and its
+listing sees only the latest versions, so a deleted backup does not reappear as
+live. Versioning has no charge of its own: Oracle
+charges "for all latest object versions and previous object versions (including
+deleted versions) stored in the bucket", so previous versions are stored bytes like
+any other (same page). Once on, versioning can only be suspended, not turned off
+(provider `oci_objectstorage_bucket`, `versioning`). The lifecycle target
+`previous-object-versions` is in the oci provider 9.16.0 docs
+(`oci_objectstorage_object_lifecycle_policy`, `rules.target`).
+
 Cost: Object Storage stays inside the 10 GiB quota of `always-free-cap-services`.
+Previous versions are stored bytes and are inside that quota too (an inference: the
+quota's description is "Total storage size in bytes"). The Always Free allowance also
+has a limit of 50,000 Object Storage API requests a month (Always Free resources
+page); WAL archiving makes at most 288 uploads a day, about 8,600 a month, plus the
+base backups and the retention runs.
 Oracle's Always Free resources page lists 500 million Monitoring ingestion and 1
 billion retrieval data points and 1000 email notifications a month.
 
@@ -109,7 +137,46 @@ the service permission (if not, the apply of the lifecycle rule fails with a
 permissions error); that `PutRequests` carries the bucket's `resourceDisplayName`
 dimension as the query expects; that the absence alarm fires and resets as
 described. Oracle emits bucket metrics only once the bucket holds an object, so
-neither alarm can fire before the first backup.
+neither alarm can fire before the first backup. That Oracle's S3 Compatibility API
+behaves like the native API with versioning (a `DeleteObjects` without version IDs
+makes delete markers; `ListObjectsV2`, which Barman Cloud uses, hides delete-marked
+objects): Oracle's S3 pages say only that the API "supports version ids". That
+`StoredBytes` includes previous versions.
+
+#### Recovering deleted backup objects
+
+For the owner, with the OCI CLI session as in
+[secrets-and-rotation.md](secrets-and-rotation.md#reading-a-secret). Oracle: "Delete
+the delete marker to make that deleted version become the latest object version"
+([Object Versioning](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/usingversioning.htm)).
+Possible until the lifecycle rule removes the previous version, 7 days after the
+delete. Barman Cloud keeps each base backup under `authentik-db/base/<backup id>/`
+and WAL under `authentik-db/wals/`; narrow the prefix to what was lost, or the next
+retention run deletes the older backups again.
+
+```sh
+oci=~/.local/bin/oci
+ns=$($oci os ns get --query data --raw-output)
+prefix=authentik-db/
+# what was deleted: one delete marker per deleted object
+$oci os object list-object-versions --namespace "$ns" --bucket-name authentik-backups \
+  --prefix "$prefix" --all \
+  --query 'data[?"is-delete-marker"].[name, "version-id", "time-created"]' --output table
+# undelete: remove every delete marker under the prefix
+$oci os object list-object-versions --namespace "$ns" --bucket-name authentik-backups \
+  --prefix "$prefix" --all --query 'data[?"is-delete-marker"]' |
+  jq -r '.[] | [.name, ."version-id"] | @tsv' |
+  while IFS=$'\t' read -r name version; do
+    $oci os object delete --namespace "$ns" --bucket-name authentik-backups \
+      --name "$name" --version-id "$version" --force </dev/null
+  done
+```
+
+Commands: OCI CLI reference for
+[`os object list-object-versions`](https://docs.oracle.com/en-us/iaas/tools/oci-cli/latest/oci_cli_docs/cmdref/os/object/list-object-versions.html)
+and [`os object delete`](https://docs.oracle.com/en-us/iaas/tools/oci-cli/latest/oci_cli_docs/cmdref/os/object/delete.html).
+Not yet tried. A version deleted by its version ID is gone for good, so pass only the
+version IDs of delete markers.
 
 ## Importing `stacks/oci`
 
