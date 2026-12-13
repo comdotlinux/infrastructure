@@ -15,7 +15,7 @@ purpose only:
 | `state-passphrase`    | state encryption passphrase, mode 600, also in the password manager      |
 | `stack-oci.vars`      | exports the availability domains and the budget alert email              |
 | `import-stack-oci.sh` | one-time `tofu import` of the existing resources, with their OCIDs       |
-| `micro-1.vars`        | exports the Cloudflare account id, zone id and the Digger hostname       |
+| `micro-1.vars`        | exports the Cloudflare account id, zone id, hostname and `MICRO1_SSH`    |
 | `cloudflare-token`    | Cloudflare API token (Tunnel Edit, DNS Edit on the zone), mode 600       |
 
 ## The `run.sh` wrappers
@@ -83,6 +83,10 @@ Any "must be replaced" or "destroy" in that plan is a stop. Run on 2026-12-13:
 Written, not yet applied. `main.tf` (laptop, through `bootstrap/micro-1/run.sh`)
 creates the Cloudflare tunnel and DNS record; its state stays local and
 encrypted. `setup.sh` runs on the VM (`sudo ./setup.sh`): swap, Docker, then
-`docker compose up -d` once the local `secrets.env` exists with mode 600. After the
+`docker compose up -d` once the local `secrets.env` exists with mode 600. `vm-env.sh init`
+(laptop) creates that file on the VM without showing a value: random secrets are
+generated there, the tunnel token is piped over SSH, and the GitHub App values stay
+empty until the App exists. `vm-env.sh copy-ui-password` puts the web UI password
+into the clipboard. After the
 GitHub App is installed, `install-policy.sh` installs the access policy; see
 [pipeline.md](pipeline.md).
