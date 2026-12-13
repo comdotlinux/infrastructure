@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Laptop only: prepare arm-1 for CI access through the tunnel, over the owner's own SSH
 # session (ARM1_SSH, the public port 22, ssh-agent). Nothing secret is printed or
-# passed as an argument: the tunnel token and the public key go to the VM on stdin.
+# passed as an argument: tokens, keys and passwords go to the VM and to the OCI CLI on
+# stdin.
 # The owner's account on the VM needs sudo without a password (sudo -n).
 #
 #   $INFRA_CONFIG_DIR/arm-1.vars             exports ARM1_SSH (user@host of arm-1),
@@ -12,9 +13,17 @@
 # Usage: bootstrap/arm-1/vm-env.sh cloudflared     install or update the tunnel service
 #        bootstrap/arm-1/vm-env.sh ci-user         add (or replace) the CI key line
 #        bootstrap/arm-1/vm-env.sh remove-ci-key   kill switch: remove the CI key line
-#        bootstrap/arm-1/vm-env.sh authentik-secrets  namespace authentik and its Secrets
+#        bootstrap/arm-1/vm-env.sh authentik-secrets  Vault copies, then namespace
+#                                                  authentik and its Secrets
+#        bootstrap/arm-1/vm-env.sh restore-secrets  the same Secrets from the Vault only
+#        bootstrap/arm-1/vm-env.sh check           Secrets against their Vault copies,
+#                                                  by hash: match or mismatch per name
 #        bootstrap/arm-1/vm-env.sh status          service, CI key, sshd user limits,
 #                                                  names of the authentik Secrets
+#
+# authentik-secrets, restore-secrets and check use the owner's OCI CLI session
+# (~/.local/bin/oci, profile DEFAULT, `oci session authenticate`) for the Oracle Vault
+# from bootstrap/state.
 #
 # CI user: with ubuntu (the default) ci-user only adds one key line to its
 # authorized_keys. Any other name gets its own user with sudo without a password; sshd
@@ -53,6 +62,143 @@ remote() {
   ssh -o ControlPath=none "$ARM1_SSH" sudo -n bash -c "$(printf '%q' "set -euo pipefail; umask 077; r=\${ARM1_TEST_ROOT:-}
 $script")" "$@"
 }
+
+# --- authentik: Secrets on arm-1 and their Oracle Vault copies ----------------------
+# One line per value: <Vault secret name> <Secret> <type> <key> <source>. source
+# "state": read from OpenTofu state on every run and replaced; "once": made on the
+# laptop the first time, then read back from the Vault and never replaced. Every value
+# of namespace authentik's Secrets has a Vault copy, except the fixed database user name.
+vault_items='authentik-tunnel-token cloudflared-authentik Opaque token state
+authentik-base-url authentik-env Opaque AUTHENTIK_WEB__BASE_URL state
+authentik-backup-s3-access-key-id backup-s3 Opaque ACCESS_KEY_ID state
+authentik-backup-s3-secret-access-key backup-s3 Opaque ACCESS_SECRET_KEY state
+authentik-backup-s3-endpoint backup-s3 Opaque ENDPOINT_URL state
+authentik-backup-s3-region backup-s3 Opaque REGION state
+authentik-secret-key authentik-secret-key Opaque AUTHENTIK_SECRET_KEY once
+authentik-db-owner-password authentik-db-owner kubernetes.io/basic-auth password once
+authentik-bootstrap-password-hash authentik-bootstrap Opaque AUTHENTIK_BOOTSTRAP_PASSWORD_HASH once'
+names=()
+declare -A secret_of type_of key_of source_of
+while read -r name secret type key source; do
+  names+=("$name")
+  secret_of[$name]=$secret type_of[$name]=$type key_of[$name]=$key source_of[$name]=$source
+done <<<"$vault_items"
+
+# The owner's OCI CLI with the session from `oci session authenticate`.
+oci="${OCI_CLI:-$HOME/.local/bin/oci}" # the test points this at a stub
+export OCI_CLI_PROFILE="${OCI_CLI_PROFILE:-DEFAULT}" OCI_CLI_AUTH=security_token
+
+# vault_open: checks the session, reads the vault from bootstrap/state and lists its
+# active secrets as "<name> <id>" lines in $vault_ids.
+vault_open() {
+  [[ -x $oci ]] || die "no OCI CLI at $oci (set OCI_CLI)"
+  "$oci" session validate --local </dev/null >/dev/null 2>&1 ||
+    die "no valid OCI CLI session for profile $OCI_CLI_PROFILE (it lasts about an hour): run '$oci session authenticate', then this again"
+  vault=$("$state_run" output -raw vault_id) || die "no vault_id in bootstrap/state"
+  vault_key=$("$state_run" output -raw vault_key_id) || die "no vault_key_id in bootstrap/state"
+  vault_compartment=$("$state_run" output -raw vault_compartment_id) || die "no vault_compartment_id in bootstrap/state"
+  vault_ids=$("$oci" vault secret list --compartment-id "$vault_compartment" --vault-id "$vault" \
+    --lifecycle-state ACTIVE --all --query 'data[].["secret-name", id]' --raw-output </dev/null) ||
+    die "cannot list the secrets of the vault"
+  # An empty vault prints nothing.
+  vault_ids=$(printf '%s' "$vault_ids" | python3 -I -c 'import json, sys
+t = sys.stdin.read()
+for name, sid in json.loads(t) if t.strip() else []:
+    print(name, sid)')
+}
+vault_id() { awk -v n="$1" '$1 == n { print $2 }' <<<"$vault_ids"; }
+# vault_get <name>: the current version, decoded, on stdout.
+vault_get() {
+  local id
+  id=$(vault_id "$1")
+  [[ -n $id ]] || return 1
+  "$oci" secrets secret-bundle get --secret-id "$id" --query 'data."secret-bundle-content".content' \
+    --raw-output </dev/null | base64 -d
+}
+# vault_put <name> <value>: creates the secret, or adds a version if the value changed.
+# The value reaches the CLI as JSON on stdin (--from-json), never as an argument.
+vault_put() {
+  local name=$1 id old
+  id=$(vault_id "$name")
+  if [[ -n $id ]]; then
+    old=$(vault_get "$name") || die "cannot read the Vault copy $name"
+    [[ $old != "$2" ]] || { echo "Vault $name: unchanged"; return; }
+    printf '{"secretContentContent": "%s"}' "$(printf '%s' "$2" | base64 -w0)" |
+      "$oci" vault secret update-base64 --secret-id "$id" --force --wait-for-state ACTIVE \
+        --from-json file:///dev/stdin >/dev/null || die "cannot add a version to $name"
+    echo "Vault $name: new version"
+  else
+    printf '{"secretContentContent": "%s"}' "$(printf '%s' "$2" | base64 -w0)" |
+      "$oci" vault secret create-base64 --compartment-id "$vault_compartment" --vault-id "$vault" \
+        --key-id "$vault_key" --secret-name "$name" --wait-for-state ACTIVE --from-json file:///dev/stdin \
+        --description "${secret_of[$name]}/${key_of[$name]} in namespace authentik on arm-1, bootstrap/arm-1/vm-env.sh" \
+        >/dev/null || die "cannot create $name"
+    echo "Vault $name: created"
+  fi
+}
+# valid <name> <value>: refuses empty values and malformed URLs before anything is written.
+valid() {
+  [[ -n $2 ]] || die "no value for $1"
+  case $1 in
+    authentik-base-url | authentik-backup-s3-endpoint)
+      [[ $2 =~ ^https://[a-z0-9.-]+$ ]] || die "$1 is not https://<hostname>"
+      ;;
+  esac
+}
+# vm_write: the values in $val as "<Secret> <type> <source> <key> <base64>" lines, for
+# $write_script on arm-1.
+vm_write() {
+  local name
+  for name in "${names[@]}"; do
+    printf '%s %s %s %s %s\n' "${secret_of[$name]}" "${type_of[$name]}" "${source_of[$name]}" "${key_of[$name]}" \
+      "$(printf '%s' "${val[$name]}" | base64 -w0)"
+  done
+  printf 'authentik-db-owner kubernetes.io/basic-auth once username %s\n' "$(printf authentik | base64 -w0)"
+}
+# On arm-1: namespace authentik and its Secrets, from base64 values on stdin to kubectl
+# as a manifest on stdin, never in an argument list, a file or the output. A "state"
+# Secret is replaced (server-side apply: no last-applied annotation with the values); a
+# "once" Secret is created if missing, and must otherwise hold the same values.
+# shellcheck disable=SC2016 # expanded by the remote shell
+write_script='k="k3s kubectl"
+declare -A type mode keys val
+order=()
+while read -r name t m key v; do
+  [[ -n $v ]] || { echo "no value for $name/$key on stdin" >&2; exit 1; }
+  [[ -v "type[$name]" ]] || order+=("$name")
+  type[$name]=$t mode[$name]=$m val[$name/$key]=$v
+  keys[$name]+=" $key"
+done
+((${#order[@]})) || { echo "no values on stdin" >&2; exit 1; }
+for name in "${order[@]}"; do
+  [[ ${mode[$name]} == once ]] && $k -n authentik get secret "$name" >/dev/null 2>&1 || continue
+  for key in ${keys[$name]}; do
+    [[ $($k -n authentik get secret "$name" -o "jsonpath={.data.$key}") == "${val[$name/$key]}" ]] ||
+      { echo "Secret $name: $key differs from the Vault copy; nothing written" >&2; exit 1; }
+  done
+done
+$k get namespace authentik >/dev/null 2>&1 || $k create namespace authentik >/dev/null
+echo "namespace authentik: present"
+for name in "${order[@]}"; do
+  if [[ ${mode[$name]} == once ]] && $k -n authentik get secret "$name" >/dev/null 2>&1; then
+    echo "Secret $name: kept, same as the Vault copy"
+    continue
+  fi
+  {
+    printf "apiVersion: v1\nkind: Secret\nmetadata:\n  name: %s\n  namespace: authentik\ntype: %s\ndata:\n" "$name" "${type[$name]}"
+    for key in ${keys[$name]}; do printf "  %s: %s\n" "$key" "${val[$name/$key]}"; done
+  } | if [[ ${mode[$name]} == state ]]; then
+    $k apply --server-side --field-manager=vm-env -f - >/dev/null
+    echo "Secret $name: applied"
+  else
+    $k create -f - >/dev/null
+    echo "Secret $name: created"
+  fi
+done
+if $k -n authentik get deployment cloudflared >/dev/null 2>&1; then
+  $k -n authentik rollout restart deployment cloudflared >/dev/null
+  echo "deployment cloudflared: restarted"
+fi'
 
 case ${1:-} in
   cloudflared)
@@ -190,22 +336,17 @@ fi'
     remote "$script" "$ci_user" "$marker"
     ;;
   authentik-secrets)
-    # Namespace authentik and the Secrets that stacks/authentik references by name. The
-    # values go to the VM on stdin, one per line, and from there to kubectl as base64 in
-    # a manifest on stdin: never in an argument list, a file or the output.
-    #   cloudflared-authentik  token: tunnel token (bootstrap/arm-1), replaced each run
-    #   backup-s3              ACCESS_KEY_ID, ACCESS_SECRET_KEY, ENDPOINT_URL, REGION
-    #                          (bootstrap/state), replaced each run
-    #   authentik-env          AUTHENTIK_WEB__BASE_URL, replaced each run
-    #   authentik-secret-key   AUTHENTIK_SECRET_KEY, made once on the VM (openssl rand 60)
-    #                          and then kept: a new one logs everybody out and breaks
-    #                          existing signed data
-    #   authentik-bootstrap    AUTHENTIK_BOOTSTRAP_PASSWORD_HASH, made once from a password
-    #                          typed here; authentik reads it on its first start only
-    # shellcheck disable=SC2016 # expanded by the remote shell
-    probe='k3s kubectl -n authentik get secret authentik-bootstrap >/dev/null 2>&1 && echo present || echo absent'
-    password=
-    if [[ $(remote "$probe" </dev/null) == absent ]]; then
+    # Every value of the authentik Secrets gets its Oracle Vault copy first, then goes to
+    # arm-1. Values from OpenTofu state are read again on every run (a changed one becomes
+    # a new Vault version); the secret key, the database password and the akadmin
+    # password hash are made here the first time and read back from the Vault afterwards.
+    vault_open
+    declare -A val
+    for name in authentik-secret-key authentik-db-owner-password authentik-bootstrap-password-hash; do
+      [[ -n $(vault_id "$name") ]] || continue
+      val[$name]=$(vault_get "$name") || die "cannot read the Vault copy $name"
+    done
+    if [[ -z ${val[authentik-bootstrap-password-hash]:-} ]]; then
       IFS= read -rs -p "Password for akadmin (not shown): " password
       echo >&2
       IFS= read -rs -p "Again: " again
@@ -213,71 +354,70 @@ fi'
       [[ -n $password ]] || die "empty password"
       [[ $password == "$again" ]] || die "the passwords differ"
       unset again
+      # Django 5.2 (authentik 2026.11) default: pbkdf2_sha256, 1000000 iterations, a salt
+      # of 22 characters from [A-Za-z0-9]. The password reaches python3 on stdin.
+      # shellcheck disable=SC2016 # Python source, nothing for the shell to expand
+      val[authentik-bootstrap-password-hash]=$(printf '%s' "$password" | python3 -I -c 'import base64, hashlib, secrets, string, sys
+pw = sys.stdin.buffer.read()
+salt = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(22))
+digest = base64.b64encode(hashlib.pbkdf2_hmac("sha256", pw, salt.encode(), 1000000)).decode()
+print("pbkdf2_sha256$1000000$" + salt + "$" + digest)')
+      unset password
     fi
+    [[ -n ${val[authentik-secret-key]:-} ]] || val[authentik-secret-key]=$(openssl rand 60 | base64 -w0)
+    [[ -n ${val[authentik-db-owner-password]:-} ]] || val[authentik-db-owner-password]=$(openssl rand -base64 32)
     [[ ${TF_VAR_auth_hostname:-} =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] ||
       die "TF_VAR_auth_hostname in arm-1.vars is not a hostname"
+    val[authentik-base-url]="https://$TF_VAR_auth_hostname"
+    val[authentik-tunnel-token]=$("$run" output -raw authentik_tunnel_token) || die "no authentik_tunnel_token in bootstrap/arm-1"
+    for o in access_key_id secret_access_key endpoint region; do
+      val[authentik-backup-s3-${o//_/-}]=$("$state_run" output -raw "backup_s3_$o") || die "no backup_s3_$o in bootstrap/state"
+    done
+    for name in "${names[@]}"; do valid "$name" "${val[$name]:-}"; done
+    for name in "${names[@]}"; do vault_put "$name" "${val[$name]}"; done
+    vm_write | remote "$write_script"
+    ;;
+  restore-secrets)
+    # Rebuild: every value from its Vault copy, nothing from OpenTofu state, no password.
+    vault_open
+    declare -A val
+    for name in "${names[@]}"; do
+      [[ -n $(vault_id "$name") ]] || die "no Vault copy $name: run authentik-secrets instead"
+      val[$name]=$(vault_get "$name") || die "cannot read the Vault copy $name"
+      valid "$name" "${val[$name]}"
+    done
+    vm_write | remote "$write_script"
+    ;;
+  check)
+    # Compares each working copy on arm-1 with its Vault copy by SHA-256 and prints only
+    # match or mismatch per name. The hashes stay inside this script.
+    vault_open
     # shellcheck disable=SC2016 # expanded by the remote shell
-    script='k="k3s kubectl"
-for v in token base_url key_id access_secret endpoint region; do
-  IFS= read -r "$v" || true
-  [[ -n ${!v} ]] || { echo "no $v on stdin" >&2; exit 1; }
-done
-IFS= read -r password || true
-[[ $base_url =~ ^https://[a-z0-9.-]+$ ]] || { echo "base URL is not https://<hostname>" >&2; exit 1; }
-[[ $endpoint =~ ^https://[a-z0-9.-]+$ ]] || { echo "endpoint is not https://<hostname>" >&2; exit 1; }
-b64() { printf "%s" "$1" | base64 -w0; }
-# secret <name> <apply|create> [<key> <value>]...: a manifest on stdin, values as base64.
-secret() {
-  local name=$1 verb=$2
-  shift 2
-  {
-    printf "apiVersion: v1\nkind: Secret\nmetadata:\n  name: %s\n  namespace: authentik\ntype: Opaque\ndata:\n" "$name"
-    while (($#)); do printf "  %s: %s\n" "$1" "$(b64 "$2")"; shift 2; done
-  } | if [[ $verb == apply ]]; then
-    $k apply --server-side --field-manager=vm-env -f - >/dev/null
+    script='while read -r name key; do
+  v=$(k3s kubectl -n authentik get secret "$name" -o "jsonpath={.data.$key}" 2>/dev/null || true)
+  if [[ -n $v ]]; then
+    echo "$name $key $(printf "%s" "$v" | base64 -d | sha256sum | cut -d" " -f1)"
   else
-    $k create -f - >/dev/null
+    echo "$name $key missing"
   fi
-  echo "Secret $name: $verb"
-}
-$k get namespace authentik >/dev/null 2>&1 || $k create namespace authentik >/dev/null
-echo "namespace authentik: present"
-secret cloudflared-authentik apply token "$token"
-secret backup-s3 apply ACCESS_KEY_ID "$key_id" ACCESS_SECRET_KEY "$access_secret" ENDPOINT_URL "$endpoint" REGION "$region"
-secret authentik-env apply AUTHENTIK_WEB__BASE_URL "$base_url"
-if $k -n authentik get secret authentik-secret-key >/dev/null 2>&1; then
-  echo "Secret authentik-secret-key: kept"
-else
-  secret authentik-secret-key create AUTHENTIK_SECRET_KEY "$(openssl rand 60 | base64 -w0)"
-fi
-if $k -n authentik get secret authentik-bootstrap >/dev/null 2>&1; then
-  echo "Secret authentik-bootstrap: kept"
-elif [[ -n $password ]]; then
-  # Django 5.2 (authentik 2026.11) default: pbkdf2_sha256, 1000000 iterations, a salt of
-  # 22 characters from [A-Za-z0-9]. The password reaches python3 on stdin.
-  hash=$(printf "%s" "$password" | python3 -c "import base64, hashlib, secrets, string, sys
-pw = sys.stdin.buffer.read()
-salt = \"\".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(22))
-digest = base64.b64encode(hashlib.pbkdf2_hmac(\"sha256\", pw, salt.encode(), 1000000)).decode()
-print(\"pbkdf2_sha256\$1000000\$\" + salt + \"\$\" + digest)")
-  secret authentik-bootstrap create AUTHENTIK_BOOTSTRAP_PASSWORD_HASH "$hash"
-else
-  echo "no password on stdin for authentik-bootstrap" >&2
-  exit 1
-fi
-if $k -n authentik get deployment cloudflared >/dev/null 2>&1; then
-  $k -n authentik rollout restart deployment cloudflared >/dev/null
-  echo "deployment cloudflared: restarted"
-fi'
-    {
-      "$run" output -raw authentik_tunnel_token
-      printf '\nhttps://%s\n' "$TF_VAR_auth_hostname"
-      for o in backup_s3_access_key_id backup_s3_secret_access_key backup_s3_endpoint backup_s3_region; do
-        "$state_run" output -raw "$o"
-        echo
-      done
-      printf '%s\n' "$password"
-    } | remote "$script"
+done'
+    hashes=$(for name in "${names[@]}"; do echo "${secret_of[$name]} ${key_of[$name]}"; done | remote "$script")
+    bad=0
+    for name in "${names[@]}"; do
+      vm=$(awk -v s="${secret_of[$name]}" -v k="${key_of[$name]}" '$1 == s && $2 == k { print $3 }' <<<"$hashes")
+      if [[ -z $(vault_id "$name") ]]; then
+        result="no Vault copy"
+      elif [[ -z $vm || $vm == missing ]]; then
+        result="no working copy"
+      else
+        vh=$(vault_get "$name" | sha256sum | cut -d' ' -f1) || die "cannot read the Vault copy $name"
+        result=mismatch
+        [[ $vh != "$vm" ]] || result=match
+      fi
+      [[ $result == match ]] || bad=1
+      echo "$name: $result"
+    done
+    exit "$bad"
     ;;
   status)
     # Unit names and counts only: another cloudflared may carry a token on its command line.
@@ -303,5 +443,5 @@ echo "sshd user limits:"; sshd -T 2>/dev/null | grep -iE "^(allowusers|allowgrou
 echo "Secrets in namespace authentik (names only):"; k3s kubectl -n authentik get secrets -o name 2>/dev/null || echo "  none"'
     remote "$script" "$ci_user" "$marker"
     ;;
-  *) die "usage: $0 cloudflared | ci-user | remove-ci-key | authentik-secrets | status" ;;
+  *) die "usage: $0 cloudflared | ci-user | remove-ci-key | authentik-secrets | restore-secrets | check | status" ;;
 esac

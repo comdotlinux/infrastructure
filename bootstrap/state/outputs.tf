@@ -41,6 +41,12 @@ output "vault_management_endpoint" {
   sensitive = true
 }
 
+# The compartment of the vault, where bootstrap/arm-1/vm-env.sh creates its secrets.
+output "vault_compartment_id" {
+  value     = oci_kms_vault.store.compartment_id
+  sensitive = true
+}
+
 # Sent to arm-1 by bootstrap/arm-1/vm-env.sh authentik-secrets, never to GitHub.
 
 output "backup_s3_endpoint" {

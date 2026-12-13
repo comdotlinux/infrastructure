@@ -177,9 +177,9 @@ tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.
   else; its DNS record. No Access application: the page is public and authentik
   authenticates. cloudflared for this tunnel runs inside the cluster
   (`stacks/authentik`), so its token never reaches arm-1's disk outside Kubernetes.
-- `vm-env.sh authentik-secrets` (laptop; written, tested with stubs, not yet run):
-  creates the namespace `authentik` and its Secrets. See
-  [Secrets for authentik](#secrets-for-authentik).
+- `vm-env.sh authentik-secrets`, `restore-secrets` and `check` (laptop; written,
+  tested with stubs, not yet run): the Oracle Vault copies, the namespace `authentik`
+  and its Secrets. See [Secrets for authentik](#secrets-for-authentik).
 
 `arm-1.vars` exports `TF_VAR_cloudflare_account_id`, `TF_VAR_cloudflare_zone_id`,
 `TF_VAR_team_name` (the Zero Trust team name), `TF_VAR_ssh_hostname`,
@@ -274,36 +274,72 @@ binary is missing and rewrites the token and unit; `ci-user` replaces the marked
 
 ### Secrets for authentik
 
-`vm-env.sh authentik-secrets` runs on the laptop and talks to arm-1 over the owner's
-SSH session, like the other subcommands. Values go to the VM on stdin and from there
-to `k3s kubectl` as base64 inside a manifest on stdin: never in an argument list, a
-file or the output. `kubectl apply` runs server-side, so no
-`last-applied-configuration` annotation copies the values. The namespace `authentik`
-is created here, before any Secret; `stacks/authentik` uses it and never creates it.
+`vm-env.sh authentik-secrets` runs on the laptop. It writes an Oracle Vault copy of
+every value first, with the owner's own OCI CLI session, and then sends the values to
+arm-1 over the owner's SSH session, like the other subcommands. On arm-1 they go to
+`k3s kubectl` as base64 inside a manifest on stdin. To the OCI CLI they go as JSON on
+stdin (`--from-json file:///dev/stdin`). They are never in an argument list, a file or
+the output. `kubectl apply` runs server-side, so no `last-applied-configuration`
+annotation copies the values. The namespace `authentik` is created here, before any
+Secret; `stacks/authentik` uses it and never creates it.
 
-| Secret                  | Keys                                                             | On each run |
-| ----------------------- | ---------------------------------------------------------------- | ----------- |
-| `cloudflared-authentik` | `token`: `bootstrap/arm-1` output `authentik_tunnel_token`       | replaced    |
-| `backup-s3`             | `ACCESS_KEY_ID`, `ACCESS_SECRET_KEY`, `ENDPOINT_URL`, `REGION`   | replaced    |
-| `authentik-env`         | `AUTHENTIK_WEB__BASE_URL`: `https://` and `TF_VAR_auth_hostname` | replaced    |
-| `authentik-secret-key`  | `AUTHENTIK_SECRET_KEY`: `openssl rand 60`, made on arm-1         | kept        |
-| `authentik-bootstrap`   | `AUTHENTIK_BOOTSTRAP_PASSWORD_HASH`                              | kept        |
+| Secret                  | Key                                 | Vault secret name                       | Source                                     | On each run |
+| ----------------------- | ----------------------------------- | --------------------------------------- | ------------------------------------------ | ----------- |
+| `cloudflared-authentik` | `token`                             | `authentik-tunnel-token`                | `bootstrap/arm-1` `authentik_tunnel_token` | replaced    |
+| `authentik-env`         | `AUTHENTIK_WEB__BASE_URL`           | `authentik-base-url`                    | `https://` and `TF_VAR_auth_hostname`      | replaced    |
+| `backup-s3`             | `ACCESS_KEY_ID`                     | `authentik-backup-s3-access-key-id`     | `bootstrap/state` `backup_s3_*` outputs    | replaced    |
+| `backup-s3`             | `ACCESS_SECRET_KEY`                 | `authentik-backup-s3-secret-access-key` | `bootstrap/state` `backup_s3_*` outputs    | replaced    |
+| `backup-s3`             | `ENDPOINT_URL`                      | `authentik-backup-s3-endpoint`          | `bootstrap/state` `backup_s3_*` outputs    | replaced    |
+| `backup-s3`             | `REGION`                            | `authentik-backup-s3-region`            | `bootstrap/state` `backup_s3_*` outputs    | replaced    |
+| `authentik-secret-key`  | `AUTHENTIK_SECRET_KEY`              | `authentik-secret-key`                  | `openssl rand 60` on the laptop, once      | kept        |
+| `authentik-db-owner`    | `password`                          | `authentik-db-owner-password`           | `openssl rand -base64 32` on the laptop    | kept        |
+| `authentik-bootstrap`   | `AUTHENTIK_BOOTSTRAP_PASSWORD_HASH` | `authentik-bootstrap-password-hash`     | the owner's password, hashed on the laptop | kept        |
 
-`backup-s3` comes from the `bootstrap/state` outputs `backup_s3_*`.
+`authentik-db-owner` is of type `kubernetes.io/basic-auth`; its other key, `username`,
+is always `authentik` and has no Vault copy. CloudNativePG sets the database owner's
+password from it (`bootstrap.initdb.secret`), so the cluster makes no `-app` Secret of
+its own.
 
-The akadmin password: while `authentik-bootstrap` does not exist, the script asks for
-it twice at a prompt that does not echo. The password goes over SSH on stdin to
-`python3` on arm-1, which writes the hash in Django's format: `pbkdf2_sha256`, 1 000
-000 iterations, a 22-character salt from `[A-Za-z0-9]`. These are the defaults of
-Django 5.2, which authentik 2026.11 uses; authentik refuses a bootstrap hash with
-other parameters ("Password hashes", authentik docs). Neither the password nor the
-hash is written to a file on either machine or passed as an argument. authentik reads
-the hash on its first start only, and once akadmin has a usable password its
-initial-setup flow refuses everyone (policy `default-oobe-password-usable` in
-`blueprints/default/flow-oobe.yaml`).
+Where each value is made, so that it passes through the fewest places:
 
+- **Values from OpenTofu state** (tunnel token, backup key, endpoint, region) already
+  sit in the laptop's encrypted local state. The script reads them on every run and
+  adds a Vault version only when one changed.
+- **The secret key and the database password** are made on the laptop the first time,
+  in the script's memory, written to the Vault, then piped to arm-1. Later runs read
+  them back from the Vault, so the Vault copy is the master and arm-1 only ever holds
+  the same value. Made on arm-1, they would pass through the same three places, but
+  the Vault copy would depend on reading them back from arm-1; made on the laptop, the
+  Vault holds a value before arm-1 does.
+- **The akadmin password hash**: while the Vault has no
+  `authentik-bootstrap-password-hash`, the script asks for the password twice at a
+  prompt that does not echo. The password goes on stdin to `python3` on the laptop,
+  which writes the hash in Django's format: `pbkdf2_sha256`, 1 000 000 iterations, a
+  22-character salt from `[A-Za-z0-9]`. These are the defaults of Django 5.2, which
+  authentik 2026.11 uses; authentik refuses a bootstrap hash with other parameters
+  ("Password hashes", authentik docs). The password itself goes nowhere: not to arm-1,
+  not to the Vault, not to a file. authentik reads the hash on its first start only,
+  and once akadmin has a usable password its initial-setup flow refuses everyone
+  (policy `default-oobe-password-usable` in `blueprints/default/flow-oobe.yaml`).
+
+A "kept" Secret that already exists on arm-1 must hold its Vault value; if one
+differs, the script stops before it writes anything to arm-1 and names the Secret.
 If the Deployment `cloudflared` exists, the script restarts it so that a new tunnel
 token takes effect.
+
+The OCI CLI is `~/.local/bin/oci` (or `OCI_CLI`), with `OCI_CLI_PROFILE=DEFAULT` and
+`OCI_CLI_AUTH=security_token`. Its session from `oci session authenticate` lasts about
+an hour; the script checks it first (`oci session validate --local`) and stops with a
+hint when it has expired. The vault, its key and its compartment come from the
+`bootstrap/state` outputs `vault_id`, `vault_key_id` and `vault_compartment_id`.
+
+Two more subcommands use the Vault copies:
+
+- `vm-env.sh restore-secrets`: after a rebuild of arm-1, writes every Secret from its
+  Vault copy only. It reads nothing from OpenTofu state and asks for no password.
+- `vm-env.sh check`: compares each Secret value on arm-1 with its Vault copy by
+  SHA-256 and prints one line per Vault name: `match`, `mismatch`, `no Vault copy` or
+  `no working copy`. It never prints a value or a hash; it exits 1 unless all match.
 
 ### Steps for authentik, in order
 
@@ -316,8 +352,10 @@ bootstrap/state/run.sh apply authentik.tfplan
 # confirm the subscription in the email from Oracle Notifications
 bootstrap/arm-1/run.sh plan -out=authentik.tfplan   # expected: 3 to add, 0 to change, 0 to destroy
 bootstrap/arm-1/run.sh apply authentik.tfplan
+~/.local/bin/oci session authenticate               # profile DEFAULT; lasts about an hour
 bootstrap/arm-1/vm-env.sh authentik-secrets         # asks for the akadmin password twice
-bootstrap/arm-1/vm-env.sh status                    # lists the five Secret names
+bootstrap/arm-1/vm-env.sh check                     # nine lines, all "match"
+bootstrap/arm-1/vm-env.sh status                    # lists the six Secret names
 ```
 
 Plan files are encrypted and gitignored (`*.tfplan`). Any "destroy" or "must be
