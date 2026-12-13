@@ -2,8 +2,8 @@
 # workflow_dispatch on the pull request's head branch, so this file is read from that
 # branch, not from main. Only accounts with write access can create or change branches
 # in this repository (fork pull requests live in the fork), and merged branches are
-# deleted automatically. The guard, watcher, mask, login and arm1-ssh scripts below always come
-# from main.
+# deleted automatically. The guard, watcher, mask, login, arm1-ssh and arm1-kube scripts below
+# always come from main.
 #
 # Guards, in order:
 #   1. The `guard` job (no secret, no environment) runs scripts/digger-guard.sh from
@@ -120,9 +120,10 @@ jobs:
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_REGION: ${{ secrets.OCI_REGION }}
 
-      # stacks/k3s reaches arm-1 over SSH through the arm-1-ci tunnel: cloudflared,
-      # pinned by SHA-256, and scripts/arm1-ssh.sh from the default branch, on PATH.
-      - name: cloudflared and arm1-ssh.sh for stacks/k3s
+      # stacks/k3s and stacks/platform reach arm-1 through the arm-1-ci tunnel:
+      # cloudflared, pinned by SHA-256, and scripts/arm1-ssh.sh from the default branch,
+      # on PATH.
+      - name: cloudflared and arm1-ssh.sh for arm-1
         env:
           VERSION: 2026.12.0
           SHA256: 55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef
@@ -134,6 +135,27 @@ jobs:
           chmod 755 "$bin/cloudflared"
           install -m 755 .trusted/scripts/arm1-ssh.sh "$bin/arm1-ssh.sh"
           echo "$bin" >>"$GITHUB_PATH"
+
+      # Only for the platform project: the Kubernetes API on 127.0.0.1:6443 through the
+      # tunnel, and KUBE_CONFIG_PATH for the helm provider (scripts/arm1-kube.sh from
+      # the default branch). The kubeconfig stays in a file under $RUNNER_TEMP. Inert
+      # until digger.yml has a project named platform; not yet run.
+      - name: Kubernetes API for stacks/platform
+        if: fromJSON(inputs.spec).job.projectName == 'platform'
+        run: |
+          if [[ ! -f .trusted/scripts/arm1-kube.sh ]]; then
+            echo "::error::scripts/arm1-kube.sh is not on the default branch yet; it must be merged before stacks/platform can plan"
+            exit 1
+          fi
+          .trusted/scripts/arm1-kube.sh
+        env:
+          ARM1_KUBE_HOSTNAME: ${{ secrets.ARM1_KUBE_HOSTNAME }}
+          ARM1_SSH_HOSTNAME: ${{ secrets.ARM1_SSH_HOSTNAME }}
+          ARM1_SSH_USER: ${{ secrets.ARM1_SSH_USER }}
+          ARM1_SSH_HOST_KEY: ${{ secrets.ARM1_SSH_HOST_KEY }}
+          ARM1_SSH_PRIVATE_KEY: ${{ secrets.ARM1_SSH_PRIVATE_KEY }}
+          TUNNEL_SERVICE_TOKEN_ID: ${{ secrets.ARM1_ACCESS_CLIENT_ID }}
+          TUNNEL_SERVICE_TOKEN_SECRET: ${{ secrets.ARM1_ACCESS_CLIENT_SECRET }}
 
       - name: Digger
         uses: diggerhq/digger@46af362b7c55047899dfa0cbc29f746d29f3daf0 # v0.6.157

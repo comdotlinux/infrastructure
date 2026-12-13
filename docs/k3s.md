@@ -141,14 +141,38 @@ rules above and Docker's chains.
 
 ## Kubeconfig for later stacks
 
-Not built yet; the plan for `stacks/platform` and the stacks after it. No kubeconfig
-is stored in state, outputs or GitHub secrets. A job reads
-`/etc/rancher/k3s/k3s.yaml` over `scripts/arm1-ssh.sh` (`sudo -n cat`) into a file
-under `$RUNNER_TEMP` (mode 600), and starts
-`cloudflared access tcp --hostname <kube hostname> --url 127.0.0.1:6443` in the
-background. The file's server is already `https://127.0.0.1:6443`, and the certificate
-is valid for `127.0.0.1`, so it works unchanged with the kubernetes and helm
-providers. `stacks/k3s` itself does not need it.
+`scripts/arm1-kube.sh`, for `stacks/platform` (planned) and the stacks after it.
+Written, tested with stubs (`scripts/arm1-kube.test.sh`); not yet run. The Digger job
+runs it from `.trusted` only when the job's project is `platform`
+(`fromJSON(inputs.spec).job.projectName`). No kubeconfig is stored in state, outputs
+or GitHub secrets.
+
+1. It starts `cloudflared access tcp --hostname <kube hostname> --url
+   127.0.0.1:6443` in the background, for the rest of the job. cloudflared reads the
+   service token from `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`;
+   the SSH private key is removed from its environment. It fails if the port is
+   taken or cloudflared stops.
+2. It reads `/etc/rancher/k3s/k3s.yaml` over `scripts/arm1-ssh.sh` (`sudo -n cat`)
+   into `$RUNNER_TEMP/kubeconfig` (mode 600). The file's server is already
+   `https://127.0.0.1:6443` and the certificate is valid for `127.0.0.1`, so it is used
+   unchanged. It fails unless the file has exactly that one server, a
+   `certificate-authority-data` and no `insecure-skip-tls-verify`.
+3. It appends `KUBECONFIG` and `KUBE_CONFIG_PATH` (the path, not the content) to
+   `$GITHUB_ENV`.
+
+- The kubeconfig holds the k3s admin client certificate: the job is cluster admin. It
+  stays a file on the GitHub-hosted runner, discarded after the job, never in a
+  variable, an argument, the log, a plan or the state.
+- Kubernetes TLS runs end to end, checked against the cluster CA; the tunnel carries
+  it as TCP. Only the Access service token opens the tunnel.
+- Post-quantum: `access tcp` connects to Cloudflare's edge with Go's default TLS
+  settings (cloudflared 2026.12.0, `carrier/websocket.go`), which offer the hybrid
+  `X25519MLKEM768` first and fall back to classical key agreement. No flag requires
+  it, unlike the tunnel's `--post-quantum`.
+- Its output names neither the host nor the kubeconfig; cloudflared and ssh messages
+  go to `$RUNNER_TEMP/arm1-kube.log`, which is never printed.
+
+`stacks/k3s` itself does not need it.
 
 ## What is public
 
@@ -190,7 +214,7 @@ On 2026-12-13, through Digger on a pull request:
 ## Not yet tested
 
 - A k3s upgrade by a version bump.
-- The kubeconfig path for later stacks (not built).
+- The kubeconfig path for later stacks (`scripts/arm1-kube.sh`, written, not yet run).
 - Workloads in the cluster. Pod-to-service traffic under the narrowed rules is so far
   shown only by the system pods running: CoreDNS, metrics-server, Traefik and
   local-path-provisioner. Not checked: that `cni0` is the bridge name on arm-1.
