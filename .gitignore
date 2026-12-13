@@ -1,0 +1,41 @@
+# Local notes and agent state: never published
+PROMPT.md
+.omc/
+
+# OpenTofu working files, state and plans
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+*.tfplan
+*.plan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Variable files with real values (examples are fine)
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+*.backend.hcl
+!*.backend.hcl.example
+
+# Credentials of any kind
+.env
+.env.*
+secrets.env
+!secrets.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+kubeconfig*
+*.kubeconfig
+.kube/
+.oci/
+credentials*
