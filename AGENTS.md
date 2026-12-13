@@ -22,6 +22,8 @@ This repository is public. Read `README.md` first for the architecture and statu
   `auth.example.org`.
 - Every OpenTofu variable or output that carries an identifier or secret is
   `sensitive = true`: Digger posts plan output as public pull request comments.
+  Known exception: the provider-computed `id` (OCID) of each resource that a plan
+  changes appears in the plan comment. `-concise` keeps refresh lines out of the log.
 - Every generated secret is at least 32 random bytes (`openssl rand -base64 32`).
 - Never read secrets on the workstation: `~/.oci/config`, key files, `.env` files,
   kubeconfigs, tokens.
@@ -33,7 +35,10 @@ The project must never cost money.
 - Before creating any Oracle resource, confirm it is Always Free and inside the
   quotas. If unsure, ask the owner.
 - Never delete or loosen the quota policies `always-free-cap`,
-  `always-free-cap-services` or the budget `always-free-guard` without asking.
+  `always-free-cap-services`, `no-private-vault` or the budget `always-free-guard`
+  without asking.
+- Oracle Vault: only `vault_type = "DEFAULT"` and keys with
+  `protection_mode = "SOFTWARE"`. Never a Virtual Private Vault or HSM keys.
 - No new block volumes and nothing above the "Balanced" performance level. Keep
   Object Storage under 10 GB in the Standard tier.
 
@@ -49,6 +54,7 @@ The project must never cost money.
 - Shell scripts: `#!/usr/bin/env bash`, must pass `shellcheck`.
 - OpenTofu: `tofu fmt -recursive`; `tofu validate` must pass in every stack.
 - Pin versions; pin third-party GitHub Actions to full commit SHAs.
+- PostgreSQL: use major version 19 wherever possible, otherwise the newest major below it.
 - Check current docs before writing code against a provider, chart or action.
 
 ## Documentation
@@ -65,7 +71,7 @@ stacks/k3s/        planned: k3s on arm-1
 stacks/platform/   planned: cert-manager, CloudNativePG, Barman plugin, cloudflared
 stacks/authentik/  planned: database, backups, authentik
 stacks/identity/   planned: authentik sources, groups, apps, bindings
-bootstrap/state/   laptop: state bucket, S3 key user, OIDC trust
+bootstrap/state/   laptop: state bucket, S3 key user, OIDC trust, Vault secret store
 bootstrap/micro-1/ laptop + VM: tunnel, DNS, Digger backend
 scripts/           guard and OCI login used by the Digger workflow
 ```
@@ -76,6 +82,12 @@ scripts/           guard and OCI login used by the Digger workflow
 2. Read the plan: no replacement or destruction of the VMs, no identifiers in clear.
 3. Comment `digger apply`; the owner approves the `production` environment run.
 4. Merge after a successful apply.
+
+Secrets: only the OIDC client id and secret, the S3 key and the state passphrase
+live in the GitHub `production` environment. Everything else goes into the Oracle
+Vault from `bootstrap/state`. Owner-entered secrets are created in the OCI Console
+and adopted with `tofu import` plus `lifecycle { ignore_changes = [secret_content] }`;
+never write their value from OpenTofu.
 
 Rotation of long-lived secrets (S3 Customer Secret Key, OIDC client secret, state
 passphrase): create the new value, update the `production` environment secret, run a

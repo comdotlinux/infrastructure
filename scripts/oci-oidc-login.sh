@@ -33,10 +33,12 @@ dir="${OCI_CONFIG_DIR:-$HOME/.oci}"
 umask 077
 mkdir -p "$dir"
 
-# 1. GitHub OIDC token. The request token goes through a curl config on stdin so it
-# never appears on a command line.
+# 1. GitHub OIDC token for the audience that the OCI trust requires
+# (client_claim_values in bootstrap/state/main.tf). The request token goes through a
+# curl config on stdin so it never appears on a command line.
+audience="oci-token-exchange"
 jwt=$(printf 'header = "Authorization: Bearer %s"\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-  | curl -fsS --max-time 30 --config - "$ACTIONS_ID_TOKEN_REQUEST_URL" \
+  | curl -fsS --max-time 30 --config - "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" \
   | jq -er '.value') || fail "could not get a GitHub OIDC token"
 echo "::add-mask::$jwt"
 
@@ -48,14 +50,14 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out "$key" 2>/dev/
 pub=$(openssl pkey -in "$key" -pubout -outform DER | base64 -w0)
 fingerprint=$(openssl pkey -in "$key" -pubout -outform DER | openssl md5 -c | awk '{print $NF}')
 
-# 3. Token exchange.
-token=$(printf 'user = "%s:%s"\n' "$OCI_CLIENT_ID" "$OCI_CLIENT_SECRET" \
+# 3. Token exchange. Client credentials and the JWT go through the curl config on stdin.
+token=$(printf 'user = "%s:%s"\ndata-urlencode = "subject_token=%s"\n' \
+    "$OCI_CLIENT_ID" "$OCI_CLIENT_SECRET" "$jwt" \
   | curl -fsS --max-time 30 --config - \
     -H "Content-Type: application/x-www-form-urlencoded" \
     --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
     --data-urlencode "requested_token_type=urn:oci:token-type:oci-upst" \
     --data-urlencode "subject_token_type=jwt" \
-    --data-urlencode "subject_token=$jwt" \
     --data-urlencode "public_key=$pub" \
     "${OCI_DOMAIN_URL%/}/oauth2/v1/token" \
   | jq -er '.token') || fail "token exchange failed"

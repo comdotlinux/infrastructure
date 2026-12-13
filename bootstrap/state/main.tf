@@ -5,6 +5,8 @@
 #   - the confidential app whose client id/secret authorises the token exchange
 #   - the identity propagation trust: GitHub OIDC tokens for one repo + environment only
 #   - IAM policies for both service users
+#   - the secret store: a shared vault with a software-protected master key
+#   - a quota that forbids paid Virtual Private Vaults
 
 data "oci_objectstorage_namespace" "this" {
   compartment_id = var.tenancy_ocid
@@ -14,6 +16,8 @@ locals {
   namespace = data.oci_objectstorage_namespace.this.namespace
   # Exact `sub` claim of a GitHub job that declares `environment: <name>`.
   oidc_subject = "repo:${var.github_repository}:environment:${var.github_environment}"
+  # `aud` that scripts/oci-oidc-login.sh requests; GitHub's default audience is refused.
+  oidc_audience = "oci-token-exchange"
 }
 
 # --- State bucket --------------------------------------------------------------
@@ -123,7 +127,9 @@ resource "oci_identity_domains_app" "github_oidc" {
   active          = true
   client_type     = "confidential"
   is_oauth_client = true
-  allowed_grants  = ["client_credentials"]
+  # Oracle's token exchange doc authorises the client through the trust's
+  # oauth_clients and lists no token-exchange grant for the app.
+  allowed_grants = ["client_credentials"]
 
   based_on_template {
     value = "CustomWebAppTemplateId"
@@ -142,8 +148,11 @@ resource "oci_identity_domains_identity_propagation_trust" "github" {
   oauth_clients       = [oci_identity_domains_app.github_oidc.name]
   allow_impersonation = true
   subject_type        = "User"
+  client_claim_name   = "aud"
+  client_claim_values = [local.oidc_audience]
 
-  # First matching rule wins; no match means the exchange is refused.
+  # First matching rule wins; no match means the exchange is refused. The value is
+  # unquoted, as in Oracle's examples (`"username" eq kafka*`, `sub eq *`).
   impersonation_service_users {
     rule  = "sub eq ${local.oidc_subject}"
     value = oci_identity_domains_user.github_ci.id
@@ -154,8 +163,9 @@ resource "oci_identity_domains_identity_propagation_trust" "github" {
 # Milestone 1 scope: exactly what stacks/oci reads and updates, nothing it could use
 # to create or delete. Every resource of that stack lives in the root compartment,
 # and quotas and budgets are tenancy-level, so `in tenancy` is the narrowest scope;
-# the resource types and permissions do the narrowing. No object storage, vault or
-# IAM access. Widen in the pull request that needs it.
+# the resource types, permissions and target conditions do the narrowing. Secrets:
+# only in the vault below, with its key. No object storage or IAM access. Widen in
+# the pull request that needs it.
 resource "oci_identity_policy" "github_ci" {
   compartment_id = var.tenancy_ocid
   name           = "github-ci"
@@ -171,5 +181,57 @@ resource "oci_identity_policy" "github_ci" {
     ["{QUOTA_INSPECT, QUOTA_READ, QUOTA_UPDATE} in tenancy", ""],
     # Budget and alert rules: everything except deleting them.
     ["manage usage-budgets in tenancy", ", request.operation != 'DeleteBudget', request.operation != 'DeleteAlertRule'"],
+    # Secret store: this vault and its key only.
+    ["use vaults in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}'"],
+    ["use keys in tenancy", ", target.key.id = '${oci_kms_key.store.id}'"],
+    ["manage secrets in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}'"],
+    ["read secret-bundles in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}'"],
   ] : "Allow any-user to ${s[0]} where all {request.user.id = '${oci_identity_domains_user.github_ci.ocid}'${s[1]}}"]
+}
+
+# --- Secret store ------------------------------------------------------------------
+# Always Free: the shared vault type and software-protected keys. A Virtual Private
+# Vault is billed per hour and HSM key versions beyond 20 are billed, so both values
+# are fixed and checked at plan time. Destroy only schedules deletion; treat both as
+# permanent.
+
+resource "oci_kms_vault" "store" {
+  compartment_id = var.tenancy_ocid
+  display_name   = "secret-store"
+  vault_type     = "DEFAULT"
+
+  lifecycle {
+    prevent_destroy = true
+    postcondition {
+      condition     = self.vault_type == "DEFAULT"
+      error_message = "Only the free shared vault type DEFAULT is allowed."
+    }
+  }
+}
+
+resource "oci_kms_key" "store" {
+  compartment_id      = var.tenancy_ocid
+  display_name        = "secret-store"
+  management_endpoint = oci_kms_vault.store.management_endpoint
+  protection_mode     = "SOFTWARE"
+
+  key_shape {
+    algorithm = "AES"
+    length    = 32
+  }
+
+  lifecycle {
+    prevent_destroy = true
+    postcondition {
+      condition     = self.protection_mode == "SOFTWARE"
+      error_message = "Only software-protected keys are allowed (HSM key versions beyond 20 are billed)."
+    }
+  }
+}
+
+resource "oci_limits_quota" "no_private_vault" {
+  compartment_id = var.tenancy_ocid
+  name           = "no-private-vault"
+  description    = "Block paid Virtual Private Vaults"
+  statements     = ["zero kms quota virtual-private-vault-count in tenancy"]
 }
