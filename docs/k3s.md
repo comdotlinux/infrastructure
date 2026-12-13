@@ -151,12 +151,21 @@ or GitHub secrets.
    127.0.0.1:6443` in the background, for the rest of the job. cloudflared reads the
    service token from `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`;
    the SSH private key is removed from its environment. It fails if the port is
-   taken or cloudflared stops.
+   taken, cloudflared stops, or the listener is not cloudflared's.
 2. It reads `/etc/rancher/k3s/k3s.yaml` over `scripts/arm1-ssh.sh` (`sudo -n cat`)
    into `$RUNNER_TEMP/kubeconfig` (mode 600). The file's server is already
    `https://127.0.0.1:6443` and the certificate is valid for `127.0.0.1`, so it is used
-   unchanged. It fails unless the file has exactly that one server, a
-   `certificate-authority-data` and no `insecure-skip-tls-verify`.
+   unchanged. It fails unless every line is a block-style `key:` (or `- key:`) with a
+   key k3s writes (`apiVersion`, `kind`, `clusters`, `cluster`, `server`,
+   `certificate-authority-data`, `name`, `contexts`, `context`, `user`, `users`,
+   `current-context`, `preferences`, `client-certificate-data`, `client-key-data`),
+   with no flow style (other than `preferences: {}`), quotes, tabs, anchors,
+   aliases, tags or block scalars; and unless it has exactly that one server and a
+   `certificate-authority-data`. So `exec`, `auth-provider`, `token`, `tokenFile`,
+   `proxy-url`, `tls-server-name`, `insecure-skip-tls-verify` and the file path forms
+   are refused: in a kubeconfig changed by root on arm-1 they would make client-go in
+   the helm provider run a program or weaken TLS on the runner, next to the job's
+   secrets. The error names only a line number.
 3. It appends `KUBECONFIG` and `KUBE_CONFIG_PATH` (the path, not the content) to
    `$GITHUB_ENV`.
 

@@ -16,13 +16,21 @@ printf '%s\n' "$@" >"$LOG/cloudflared.args"
 env >"$LOG/cloudflared.env"
 echo $$ >"$LOG/cloudflared.pid"
 [[ -n ${FAKE_CLOUDFLARED_FAIL:-} ]] && exit 1
-exec python3 -c '
+listen='
 import socket, time
 s = socket.socket()
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", 6443))
 s.listen()
 time.sleep(60)'
+# Another process takes the port and cloudflared exits once it listens.
+if [[ -n ${FAKE_OTHER_LISTENER:-} ]]; then
+  python3 -c "$listen" </dev/null >/dev/null 2>&1 &
+  echo $! >"$LOG/other.pid"
+  until (exec 3<>/dev/tcp/127.0.0.1/6443) 2>/dev/null; do sleep 0.05; done
+  exit 0
+fi
+exec python3 -c "$listen"
 EOF
 cat >"$tmp/bin/arm1-ssh.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -32,15 +40,25 @@ printf '%s\n' "$FAKE_KUBECONFIG"
 EOF
 chmod +x "$tmp/bin/"*
 
+# The shape k3s writes.
 good='apiVersion: v1
 clusters:
 - cluster:
     certificate-authority-data: fake-ca
     server: https://127.0.0.1:6443
   name: default
+contexts:
+- context:
+    cluster: default
+    user: default
+  name: default
+current-context: default
+kind: Config
+preferences: {}
 users:
 - name: default
   user:
+    client-certificate-data: fake-cert
     client-key-data: fake-key'
 export PATH="$tmp/bin:$PATH" LOG="$log"
 export ARM1_KUBE_HOSTNAME=kube.example.org ARM1_SSH_PRIVATE_KEY=private-key-body
@@ -49,7 +67,13 @@ export FAKE_KUBECONFIG="$good"
 failures=0
 fail() { echo "FAIL $*"; failures=$((failures + 1)); }
 ok() { echo "ok   $*"; }
-stop_listener() { [[ -f $log/cloudflared.pid ]] && { kill "$(<"$log/cloudflared.pid")" 2>/dev/null || true; }; sleep 0.2; }
+stop_listener() {
+  local f
+  for f in "$log/cloudflared.pid" "$log/other.pid"; do
+    [[ -f $f ]] && { kill "$(<"$f")" 2>/dev/null || true; }
+  done
+  sleep 0.2
+}
 n=0
 check() { # expected-exit name
   local want=$1 name=$2 got=0
@@ -88,12 +112,31 @@ FAKE_KUBECONFIG="$good"$'\n    insecure-skip-tls-verify: true' check 1 "verifica
 no_env
 FAKE_KUBECONFIG="$good"$'\n    server: https://127.0.0.1:6443' check 1 "two servers"
 no_env
+FAKE_KUBECONFIG="${good/    certificate-authority-data: fake-ca$'\n'/}" check 1 "CA line removed"
+no_env
+FAKE_KUBECONFIG="$good"$'\n    exec:\n      command: /bin/sh\n      apiVersion: client.authentication.k8s.io/v1' check 1 "exec block"
+no_env
+FAKE_KUBECONFIG="$good"$'\n    "exec":\n      command: /bin/sh' check 1 "quoted exec key"
+no_env
+FAKE_KUBECONFIG="$good"$'\n- {name: other, user: {exec: {command: /bin/sh}}}' check 1 "flow-style user"
+no_env
+FAKE_KUBECONFIG="${good/    server: https:\/\/127.0.0.1:6443/    server: https:\/\/127.0.0.1:6443$'\n'    proxy-url: http:\/\/10.0.0.5:3128}" check 1 "proxy-url"
+no_env
+FAKE_KUBECONFIG="$good"$'\n    token: fake-token' check 1 "token"
+no_env
+FAKE_KUBECONFIG="$good"$'\n- name: other\n  user: {exec: {command: /bin/sh}}' check 1 "flow-style value of an allowed key"
+no_env
+FAKE_KUBECONFIG="$good"$'\n    users' check 1 "line without a key"
+no_env
 FAKE_SSH_FAIL=1 check 1 "SSH fails"
 no_env
 FAKE_CLOUDFLARED_FAIL=1 check 1 "cloudflared stops"
 [[ ! -e $log/ssh.args ]] || fail "ssh ran without the tunnel"
 ARM1_KUBE_HOSTNAME='' check 1 "hostname missing"
 [[ ! -e $log/cloudflared.args ]] || fail "cloudflared started without a hostname"
+
+FAKE_OTHER_LISTENER=1 check 1 "listener not cloudflared's"
+[[ ! -e $log/ssh.args ]] || fail "ssh ran through another process's listener"
 
 # Something already listens on the port: cloudflared would fail to bind, and the
 # wait would take the other listener for the tunnel.
