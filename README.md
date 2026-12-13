@@ -126,7 +126,7 @@ As You Go, so the guards below keep usage inside that allowance:
   cores and then allows exactly the free A1 and E2.1.Micro shapes and 200 GB of block
   storage. `always-free-cap-services` zeroes paid services (databases, load
   balancers beyond the free one, file storage, analytics and more) and caps Object
-  Storage at 20 GB. OCI refuses any create request that would exceed a quota.
+  Storage at 10 GiB. OCI refuses any create request that would exceed a quota.
 - **Budget** `always-free-guard`: a budget of 1 with an alert at 1 % of actual spend
   (about one cent) and a forecast alert at 100 %.
 - **Rules for changes**: no new block volumes, Object Storage kept under 10 GB in the

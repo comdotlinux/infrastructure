@@ -157,7 +157,7 @@ resource "oci_limits_quota" "always_free_cap_services" {
     "set load-balancer quota lb-flexible-count to 1 in tenancy",
     "set load-balancer quota lb-flexible-bandwidth-sum to 10 in tenancy",
     "set block-storage quota backup-count to 5 in tenancy",
-    "set object-storage quota storage-bytes to 21474836480 in tenancy",
+    "set object-storage quota storage-bytes to 10737418240 in tenancy",
   ]
 
   lifecycle {
