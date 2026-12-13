@@ -155,18 +155,26 @@ or GitHub secrets.
 2. It reads `/etc/rancher/k3s/k3s.yaml` over `scripts/arm1-ssh.sh` (`sudo -n cat`)
    into `$RUNNER_TEMP/kubeconfig` (mode 600). The file's server is already
    `https://127.0.0.1:6443` and the certificate is valid for `127.0.0.1`, so it is used
-   unchanged. It fails unless the file is printable ASCII and newlines only (YAML
-   also breaks lines at CR, NEL, LS and PS), every line is a block-style `key:` (or `- key:`) with a
-   key k3s writes (`apiVersion`, `kind`, `clusters`, `cluster`, `server`,
-   `certificate-authority-data`, `name`, `contexts`, `context`, `user`, `users`,
-   `current-context`, `preferences`, `client-certificate-data`, `client-key-data`),
-   with no flow style (other than `preferences: {}`), quotes, tabs, anchors,
-   aliases, tags or block scalars; and unless it has exactly that one server and a
-   `certificate-authority-data`. So `exec`, `auth-provider`, `token`, `tokenFile`,
-   `proxy-url`, `tls-server-name`, `insecure-skip-tls-verify` and the file path forms
-   are refused: in a kubeconfig changed by root on arm-1 they would make client-go in
-   the helm provider run a program or weaken TLS on the runner, next to the job's
-   secrets. The error names only a line number.
+   unchanged. It fails unless:
+   - the file is printable ASCII and newlines only (YAML also breaks lines at CR,
+     NEL, LS and PS);
+   - each line, reduced to its indentation, `- ` and key, gives exactly the layout
+     k3s writes: `clientaccess.WriteClientKubeConfig` in
+     `pkg/clientaccess/kubeconfig.go` (k3s v1.37.3+k3s1), through client-go's
+     `clientcmd.WriteToFile`, with one cluster, one context and one user;
+   - no value has flow style (other than `preferences: {}`), quotes, anchors,
+     aliases, tags, block scalars or comments;
+   - the `server` value is exactly `https://127.0.0.1:6443` and the CA line
+     has a base64 value.
+
+   So `exec`, `auth-provider`, `token`, `tokenFile`, `proxy-url`, `tls-server-name`,
+   `insecure-skip-tls-verify`, the file path forms, a second cluster, context or user,
+   and keys moved to another block are refused: in a kubeconfig changed by root on
+   arm-1 they would make client-go in the helm provider run a program, skip the CA
+   or use another server on the runner, next to the job's secrets. The errors are
+   fixed messages without file content. A k3s release that writes another layout
+   makes the step fail with "the kubeconfig does not have the layout k3s writes"
+   until the skeleton in the script is updated.
 3. It appends `KUBECONFIG` and `KUBE_CONFIG_PATH` (the path, not the content) to
    `$GITHUB_ENV`.
 
@@ -180,7 +188,7 @@ or GitHub secrets.
   `X25519MLKEM768` first and fall back to classical key agreement. No flag requires
   it, unlike the tunnel's `--post-quantum`.
 - Its output names neither the host nor the kubeconfig; cloudflared and ssh messages
-  go to `$RUNNER_TEMP/arm1-kube.log`, which is never printed.
+  go to `$RUNNER_TEMP/arm1-kube.log` (mode 600), which is never printed.
 
 `stacks/k3s` itself does not need it.
 

@@ -44,7 +44,7 @@ chmod +x "$tmp/bin/"*
 good='apiVersion: v1
 clusters:
 - cluster:
-    certificate-authority-data: fake-ca
+    certificate-authority-data: Q0E=
     server: https://127.0.0.1:6443
   name: default
 contexts:
@@ -58,8 +58,8 @@ preferences: {}
 users:
 - name: default
   user:
-    client-certificate-data: fake-cert
-    client-key-data: fake-key'
+    client-certificate-data: Q0VSVA==
+    client-key-data: S0VZ'
 export PATH="$tmp/bin:$PATH" LOG="$log"
 export ARM1_KUBE_HOSTNAME=kube.example.org ARM1_SSH_PRIVATE_KEY=private-key-body
 export TUNNEL_SERVICE_TOKEN_ID=token-id TUNNEL_SERVICE_TOKEN_SECRET=token-secret
@@ -87,7 +87,7 @@ check() { # expected-exit name
   else
     fail "$name (exit $got): $(tail -n 1 "$tmp/out")"
   fi
-  grep -qE 'example\.org|fake-key|fake-ca|token-|private-key' "$tmp/out" && fail "$name: output names the host or shows a secret"
+  grep -qE 'example\.org|S0VZ|Q0VSVA|token-|private-key' "$tmp/out" && fail "$name: output names the host or shows a secret"
   stop_listener
 }
 no_env() { [[ ! -s $GITHUB_ENV ]] || fail "GITHUB_ENV written after a failure"; }
@@ -101,18 +101,19 @@ grep -q 'private-key-body' "$log/cloudflared.env" && fail "SSH private key in cl
 [[ $(<"$log/ssh.args") == 'sudo -n cat /etc/rancher/k3s/k3s.yaml' ]] || fail "ssh command: $(cat "$log/ssh.args")"
 cmp -s "$RUNNER_TEMP/kubeconfig" <(printf '%s\n' "$good") || fail "kubeconfig not copied unchanged"
 [[ $(stat -c %a "$RUNNER_TEMP/kubeconfig") == 600 ]] || fail "kubeconfig mode is not 600"
+[[ $(stat -c %a "$RUNNER_TEMP/arm1-kube.log") == 600 ]] || fail "log mode is not 600"
 [[ $(<"$GITHUB_ENV") == "KUBECONFIG=$RUNNER_TEMP/kubeconfig"$'\n'"KUBE_CONFIG_PATH=$RUNNER_TEMP/kubeconfig" ]] ||
   fail "GITHUB_ENV: $(cat "$GITHUB_ENV")"
 
 FAKE_KUBECONFIG="${good/server: https:\/\/127.0.0.1:6443/server: https:\/\/10.0.0.5:6443}" check 1 "server not the local listener"
 no_env
-FAKE_KUBECONFIG="${good/certificate-authority-data: fake-ca/insecure-skip-tls-verify: true}" check 1 "no CA, verification off"
+FAKE_KUBECONFIG="${good/certificate-authority-data: Q0E=/insecure-skip-tls-verify: true}" check 1 "no CA, verification off"
 no_env
 FAKE_KUBECONFIG="$good"$'\n    insecure-skip-tls-verify: true' check 1 "verification off"
 no_env
 FAKE_KUBECONFIG="$good"$'\n    server: https://127.0.0.1:6443' check 1 "two servers"
 no_env
-FAKE_KUBECONFIG="${good/    certificate-authority-data: fake-ca$'\n'/}" check 1 "CA line removed"
+FAKE_KUBECONFIG="${good/    certificate-authority-data: Q0E=$'\n'/}" check 1 "CA line removed"
 no_env
 FAKE_KUBECONFIG="$good"$'\n    exec:\n      command: /bin/sh\n      apiVersion: client.authentication.k8s.io/v1' check 1 "exec block"
 no_env
@@ -128,9 +129,46 @@ FAKE_KUBECONFIG="$good"$'\n- name: other\n  user: {exec: {command: /bin/sh}}' ch
 no_env
 FAKE_KUBECONFIG="$good"$'\n    users' check 1 "line without a key"
 no_env
-FAKE_KUBECONFIG="${good/client-key-data: fake-key/client-key-data: fake-key$'\r'    exec:}" check 1 "carriage return inside a value"
+
+# From a review: each parses for client-go, but it then uses no CA or no server.
+ca_in_unused_cluster='apiVersion: v1
+clusters:
+- cluster:
+    server: https://127.0.0.1:6443
+  name: used
+- cluster:
+    certificate-authority-data: Q0E=
+  name: unused
+contexts:
+- context:
+    cluster: used
+    user: default
+  name: default
+current-context: default
+kind: Config
+preferences: {}
+users:
+- name: default
+  user:
+    client-certificate-data: Q0VSVA==
+    client-key-data: S0VZ'
+FAKE_KUBECONFIG="$ca_in_unused_cluster" check 1 "CA in an unused cluster"
 no_env
-FAKE_KUBECONFIG="${good/client-key-data: fake-key/client-key-data: fake-key$'\xc2\x85'    exec:}" check 1 "NEL inside a value"
+FAKE_KUBECONFIG="${good/  name: default$'\n'contexts:/  name: default$'\n'  cluster:$'\n'    certificate-authority-data: Q0E=$'\n'contexts:}" check 1 "duplicate cluster key, server lost"
+no_env
+server_under_user="${good/    server: https:\/\/127.0.0.1:6443/    server:}"
+FAKE_KUBECONFIG="${server_under_user/    client-certificate-data: Q0VSVA==/    server: https:\/\/127.0.0.1:6443}" check 1 "server moved under user"
+no_env
+ca_in_user="${good/    certificate-authority-data: Q0E=$'\n'/}"
+FAKE_KUBECONFIG="$ca_in_user"$'\n    certificate-authority-data: Q0E=' check 1 "CA moved under user"
+no_env
+FAKE_KUBECONFIG="${good/certificate-authority-data: Q0E=/certificate-authority-data:}" check 1 "CA value empty"
+no_env
+FAKE_KUBECONFIG="${good/preferences: \{\}/preferences: {colors: true}}" check 1 "flow value in the layout"
+no_env
+FAKE_KUBECONFIG="${good/client-key-data: S0VZ/client-key-data: S0VZ$'\r'    exec:}" check 1 "carriage return inside a value"
+no_env
+FAKE_KUBECONFIG="${good/client-key-data: S0VZ/client-key-data: S0VZ$'\xc2\x85'    exec:}" check 1 "NEL inside a value"
 no_env
 FAKE_SSH_FAIL=1 check 1 "SSH fails"
 no_env
