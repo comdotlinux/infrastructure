@@ -9,16 +9,16 @@ Agents cannot run these steps: they need the state passphrase.
 Outside the repository; `INFRA_CONFIG_DIR` overrides the directory. Names and
 purpose only:
 
-| File                   | Purpose                                                                  |
-| ---------------------- | ------------------------------------------------------------------------ |
-| `bootstrap.vars`       | exports tenancy, region, identity domain URL, repository and bucket name |
-| `state-passphrase`     | state encryption passphrase, mode 600, also in the password manager      |
-| `stack-oci.vars`       | exports the availability domains and the budget alert email              |
-| `import-stack-oci.sh`  | one-time `tofu import` of the existing resources, with their OCIDs       |
-| `micro-1.vars`         | exports the Cloudflare account id, zone id, hostname and `MICRO1_SSH`    |
-| `cloudflare-token`     | Cloudflare API token (permissions below), mode 600                       |
-| `arm-1.vars`           | exports Cloudflare account id, zone id, team name, two hostnames, SSH    |
-| `arm-1-ci-ed25519.pub` | CI public key for arm-1; the private key is never kept on the laptop     |
+| File                   | Purpose                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------- |
+| `bootstrap.vars`       | exports tenancy, region, identity domain URL, repository, bucket name and alarm email |
+| `state-passphrase`     | state encryption passphrase, mode 600, also in the password manager                   |
+| `stack-oci.vars`       | exports the availability domains and the budget alert email                           |
+| `import-stack-oci.sh`  | one-time `tofu import` of the existing resources, with their OCIDs                    |
+| `micro-1.vars`         | exports the Cloudflare account id, zone id, hostname and `MICRO1_SSH`                 |
+| `cloudflare-token`     | Cloudflare API token (permissions below), mode 600                                    |
+| `arm-1.vars`           | exports Cloudflare account id, zone id, team name, three hostnames, SSH               |
+| `arm-1-ci-ed25519.pub` | CI public key for arm-1; the private key is never kept on the laptop                  |
 
 The Cloudflare API token needs, for `bootstrap/micro-1`: Account, Cloudflare Tunnel,
 Edit; Zone, DNS, Edit. `bootstrap/arm-1` needs in addition: Account, Access: Apps and
@@ -72,6 +72,141 @@ Lessons from the apply, kept as comments in `bootstrap/state/main.tf`:
   stable.
 - A default read of the trust omits `impersonation_service_users`;
   `attribute_sets = ["all"]` keeps it from planning as a change.
+
+### Backups for authentik (`backup.tf`)
+
+Written, tested with `tofu validate` only; not yet applied. For the database of
+`stacks/authentik` (planned), all on the laptop because the CI
+user has no Object Storage or IAM rights:
+
+- the compartment `authentik-backups`, a child of the root compartment, and the
+  quota `authentik-backups-cap`: `set object-storage quota storage-bytes to
+  8589934592 in compartment authentik-backups`, the form of Oracle's
+  [Object Storage Quotas](https://docs.oracle.com/en-us/iaas/Content/Quotas/Concepts/resourcequotas_topic-Object_Storage_Quotas.htm)
+  example. It applies in addition to the tenancy-wide 10 GiB of
+  `always-free-cap-services`, so whoever holds the backup key can fill at most 8 GiB
+  and cannot take the space the state bucket needs. `tofu destroy` leaves the
+  compartment in Oracle (provider default `enable_delete = false`);
+- the bucket `authentik-backups` in that compartment: Standard tier, no public
+  access, object versioning on;
+- three lifecycle rules: objects older than 30 days are deleted (they become previous
+  versions); previous versions are deleted for good 7 days after they became
+  previous; multipart uploads not committed after 2 days are aborted (target
+  `multipart-uploads`, action `ABORT`; a failed base backup leaves parts that count
+  as storage until then). Oracle requires a policy for them (`Allow service
+  objectstorage-<region> to manage object-family in compartment id <compartment>`,
+  with the individual permissions of Oracle's "Using Object Lifecycle Management",
+  limited to this bucket by `target.bucket.name`; `OBJECT_VERSION_DELETE` is needed
+  for the second rule, `OBJECT_DELETE` covers `AbortMultipartUpload`);
+- the user `authentik-backup-s3`, built like `tofu-state-s3`, its Customer Secret
+  Key, and a policy that lets it list, read, write and delete objects in this bucket
+  only. It has neither `OBJECT_VERSION_DELETE` nor `BUCKET_UPDATE`;
+- the Notifications topic `authentik-backups` with an email subscription to
+  `TF_VAR_alarm_email` (sensitive, only in `bootstrap.vars`), and three Monitoring
+  alarms on it, in the backup compartment:
+  - **no writes for 1 hour**: `PutRequests[1h]{resourceDisplayName =
+    "authentik-backups"}.groupBy(resourceDisplayName).absent(72h)`. WAL archiving
+    has stopped. It fires when the metric has no data point for a whole hour, repeats
+    every 12 hours and resets after the absence detection period of 72 hours, the
+    maximum (Oracle Monitoring, "Customizing the Absence Detection Period").
+  - **bucket above 6 GiB**: `StoredBytes[1h]{...}.max() > 6442450944`. StoredBytes
+    is emitted every hour (Oracle, "Object Storage Metrics"); a one-hour window always
+    holds the latest value, so the alarm does not flap. It sits below the
+    compartment's 8 GiB quota, so it warns before writes fail.
+  - **more than 1500 requests a day**: `AllRequests[1d]{...}.sum() > 1500`.
+    AllRequests is "The total number of all HTTP requests made in a bucket", with the
+    dimension `resourceDisplayName`
+    ([Object Storage Metrics](https://docs.oracle.com/en-us/iaas/Content/Object/Reference/objectstoragemetrics.htm));
+    `1d` is a valid alarm interval
+    ([MQL reference](https://docs.oracle.com/en-us/iaas/Content/Monitoring/Reference/mql.htm)).
+    1500 a day is about 45,000 a month, close to the 50,000 Object Storage requests
+    a month of Always Free, which the state bucket shares. Nothing caps requests;
+    beyond the allowance a Pay As You Go account is billed.
+
+Why versioning: the backup key sits in a Secret on arm-1, so root there (the owner,
+and the CI key) could delete every backup with it. In a bucket with versioning on, a
+delete without a version ID only turns the latest version into a previous version
+and adds a delete marker; removing a version needs `OBJECT_VERSION_DELETE`
+([Object Versioning](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/usingversioning.htm):
+"Uploading objects, overwriting existing objects, or deleting objects require the
+regular permissions necessary for those operations. OBJECT_VERSION_DELETE is
+required to delete object versions."). A deleted backup can be recovered for 7 days
+([below](#recovering-deleted-backup-objects)). Barman Cloud 3.20.1 (in the plugin
+sidecar) deletes with `delete_objects` by key only, never with a version ID, and
+lists with `list_objects_v2` (`barman/cloud_providers/aws_s3.py`). In S3 semantics
+its retention deletes therefore leave delete markers and previous versions, and its
+listing sees only the latest versions, so a deleted backup does not reappear as
+live. Versioning has no charge of its own: Oracle
+charges "for all latest object versions and previous object versions (including
+deleted versions) stored in the bucket", so previous versions are stored bytes like
+any other (same page). Once on, versioning can only be suspended, not turned off
+(provider `oci_objectstorage_bucket`, `versioning`). The lifecycle target
+`previous-object-versions` is in the oci provider 9.16.0 docs
+(`oci_objectstorage_object_lifecycle_policy`, `rules.target`).
+
+Cost: Object Storage stays inside the 8 GiB compartment quota and the 10 GiB quota
+of `always-free-cap-services`. Previous versions are stored bytes and are inside
+those quotas too (an inference: the quota's description is "Total storage size in
+bytes"). Compartments and quotas have no line item in Oracle's
+[price list](https://www.oracle.com/cloud/price-list/), where Identity and Access
+Management is priced per user only. Oracle does not state explicitly that compartments
+are free; the owner approved the compartment on 2026-12-13 because compartments are
+IAM objects with no billable SKU. The Always Free allowance also has a limit of 50,000 Object Storage API
+requests a month (Always Free resources page); WAL archiving makes at most 288
+uploads a day, about 8,600 a month, plus the daily base backup and one retention run
+a day (`stacks/authentik` sets the interval to 24 hours; docs/authentik.md has the
+estimate).
+Oracle's Always Free resources page lists 500 million Monitoring ingestion and 1
+billion retrieval data points and 1000 email notifications a month.
+
+Not yet tested: that Oracle accepts the lifecycle policy with the bucket condition on
+the service permission (if not, the apply of the lifecycle rule fails with a
+permissions error); that `PutRequests` carries the bucket's `resourceDisplayName`
+dimension as the query expects; that the absence alarm fires and resets as
+described. Oracle emits bucket metrics only once the bucket holds an object, so
+no alarm can fire before the first backup. That an alarm accepts `AllRequests`,
+which Oracle lists under "custom query metric charts" of Metrics Explorer. That the
+compartment quota applies on top of the tenancy quota as described. That Oracle's S3
+Compatibility API
+behaves like the native API with versioning (a `DeleteObjects` without version IDs
+makes delete markers; `ListObjectsV2`, which Barman Cloud uses, hides delete-marked
+objects): Oracle's S3 pages say only that the API "supports version ids". That
+`StoredBytes` includes previous versions.
+
+#### Recovering deleted backup objects
+
+For the owner, with the OCI CLI session as in
+[secrets-and-rotation.md](secrets-and-rotation.md#reading-a-secret). Oracle: "Delete
+the delete marker to make that deleted version become the latest object version"
+([Object Versioning](https://docs.oracle.com/en-us/iaas/Content/Object/Tasks/usingversioning.htm)).
+Possible until the lifecycle rule removes the previous version, 7 days after the
+delete. Barman Cloud keeps each base backup under `authentik-db/base/<backup id>/`
+and WAL under `authentik-db/wals/`; narrow the prefix to what was lost, or the next
+retention run deletes the older backups again.
+
+```sh
+oci=~/.local/bin/oci
+ns=$($oci os ns get --query data --raw-output)
+prefix=authentik-db/
+# what was deleted: one delete marker per deleted object
+$oci os object list-object-versions --namespace "$ns" --bucket-name authentik-backups \
+  --prefix "$prefix" --all \
+  --query 'data[?"is-delete-marker"].[name, "version-id", "time-created"]' --output table
+# undelete: remove every delete marker under the prefix
+$oci os object list-object-versions --namespace "$ns" --bucket-name authentik-backups \
+  --prefix "$prefix" --all --query 'data[?"is-delete-marker"]' |
+  jq -r '.[] | [.name, ."version-id"] | @tsv' |
+  while IFS=$'\t' read -r name version; do
+    $oci os object delete --namespace "$ns" --bucket-name authentik-backups \
+      --name "$name" --version-id "$version" --force </dev/null
+  done
+```
+
+Commands: OCI CLI reference for
+[`os object list-object-versions`](https://docs.oracle.com/en-us/iaas/tools/oci-cli/latest/oci_cli_docs/cmdref/os/object/list-object-versions.html)
+and [`os object delete`](https://docs.oracle.com/en-us/iaas/tools/oci-cli/latest/oci_cli_docs/cmdref/os/object/delete.html).
+Not yet tried. A version deleted by its version ID is gone for good, so pass only the
+version IDs of delete markers.
 
 ## Importing `stacks/oci`
 
@@ -130,15 +265,26 @@ tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.
   [secrets-and-rotation.md](secrets-and-rotation.md#arm-1-ci-access).
 - `scripts/arm1-ssh.sh`: opens SSH through the tunnel; `stacks/k3s` runs it in the
   Digger job ([k3s.md](k3s.md)).
-- `scripts/arm1-kube.sh`: opens the k3s API through the tunnel for a Digger job; not
-  yet run ([k3s.md](k3s.md#kubeconfig-for-later-stacks)).
+- `scripts/arm1-kube.sh`: opens the k3s API through the tunnel for a Digger job; ran
+  for the `stacks/platform` plan and apply
+  ([k3s.md](k3s.md#kubeconfig-for-later-stacks)).
+- `authentik.tf` (laptop; written, not yet applied): a third tunnel, `authentik`, for
+  authentik's public login page, with one route, the authentik hostname to
+  `http://authentik-server.authentik.svc.cluster.local:80`, and a 404 for everything
+  else; its DNS record. No Access application: the page is public and authentik
+  authenticates. cloudflared for this tunnel runs inside the cluster
+  (`stacks/authentik`), so its token never reaches arm-1's disk outside Kubernetes.
+- `vm-env.sh authentik-secrets`, `restore-secrets` and `check` (laptop; written,
+  tested with stubs, not yet run): the Oracle Vault copies, the namespace `authentik`
+  and its Secrets. See [Secrets for authentik](#secrets-for-authentik).
 
 `arm-1.vars` exports `TF_VAR_cloudflare_account_id`, `TF_VAR_cloudflare_zone_id`,
 `TF_VAR_team_name` (the Zero Trust team name), `TF_VAR_ssh_hostname`,
-`TF_VAR_kube_hostname`, `ARM1_SSH` (the owner's `user@host` for arm-1) and optionally
-`ARM1_CI_USER` (default `ubuntu`).
+`TF_VAR_kube_hostname`, `TF_VAR_auth_hostname` (authentik, in the same zone),
+`ARM1_SSH` (the owner's `user@host` for arm-1) and optionally `ARM1_CI_USER`
+(default `ubuntu`).
 
-Both hostnames must be in a zone with Bot Fight Mode off: `cloudflared access` on a
+The SSH and Kubernetes API hostnames must be in a zone with Bot Fight Mode off: `cloudflared access` on a
 GitHub runner meets the same 403 as the Digger CLI
 ([pipeline.md](pipeline.md#guards-in-order), end of the section).
 
@@ -222,3 +368,111 @@ session. Compare it with the VM console (`sudo ssh-keygen -lf
 binary is missing and rewrites the token and unit; `ci-user` replaces the marked line.
 `remove-ci-key` is a kill switch; see
 [secrets-and-rotation.md](secrets-and-rotation.md#arm-1-ci-access).
+
+### Secrets for authentik
+
+`vm-env.sh authentik-secrets` runs on the laptop. It writes an Oracle Vault copy of
+every value first, with the owner's own OCI CLI session, and then sends the values to
+arm-1 over the owner's SSH session, like the other subcommands. On arm-1 they go to
+`k3s kubectl` as base64 inside a manifest on stdin. To the OCI CLI they go as JSON on
+stdin (`--from-json file:///dev/stdin`). They are never in an argument list, a file or
+the output. `kubectl apply` runs server-side, so no `last-applied-configuration`
+annotation copies the values. The namespace `authentik` is created here, before any
+Secret; `stacks/authentik` uses it and never creates it.
+
+| Secret                  | Key                                 | Vault secret name                       | Source                                     | On each run |
+| ----------------------- | ----------------------------------- | --------------------------------------- | ------------------------------------------ | ----------- |
+| `cloudflared-authentik` | `token`                             | `authentik-tunnel-token`                | `bootstrap/arm-1` `authentik_tunnel_token` | replaced    |
+| `authentik-env`         | `AUTHENTIK_WEB__BASE_URL`           | `authentik-base-url`                    | `https://` and `TF_VAR_auth_hostname`      | replaced    |
+| `backup-s3`             | `ACCESS_KEY_ID`                     | `authentik-backup-s3-access-key-id`     | `bootstrap/state` `backup_s3_*` outputs    | replaced    |
+| `backup-s3`             | `ACCESS_SECRET_KEY`                 | `authentik-backup-s3-secret-access-key` | `bootstrap/state` `backup_s3_*` outputs    | replaced    |
+| `backup-s3`             | `ENDPOINT_URL`                      | `authentik-backup-s3-endpoint`          | `bootstrap/state` `backup_s3_*` outputs    | replaced    |
+| `backup-s3`             | `REGION`                            | `authentik-backup-s3-region`            | `bootstrap/state` `backup_s3_*` outputs    | replaced    |
+| `authentik-secret-key`  | `AUTHENTIK_SECRET_KEY`              | `authentik-secret-key`                  | `openssl rand 60` on the laptop, once      | kept        |
+| `authentik-db-owner`    | `password`                          | `authentik-db-owner-password`           | `openssl rand -base64 32` on the laptop    | kept        |
+| `authentik-bootstrap`   | `AUTHENTIK_BOOTSTRAP_PASSWORD_HASH` | `authentik-bootstrap-password-hash`     | the owner's password, hashed on the laptop | kept        |
+| none (Vault only)       |                                     | `authentik-admin-password`              | typed by the owner at the prompt           | kept        |
+
+`authentik-db-owner` is of type `kubernetes.io/basic-auth`; its other key, `username`,
+is always `authentik` and has no Vault copy. CloudNativePG sets the database owner's
+password from it (`bootstrap.initdb.secret`), so the cluster makes no `-app` Secret of
+its own.
+
+Where each value is made, so that it passes through the fewest places:
+
+- **Values from OpenTofu state** (tunnel token, backup key, endpoint, region) already
+  sit in the laptop's encrypted local state. The script reads them on every run and
+  adds a Vault version only when one changed.
+- **The secret key and the database password** are made on the laptop the first time,
+  in the script's memory, written to the Vault, then piped to arm-1. Later runs read
+  them back from the Vault, so the Vault copy is the master and arm-1 only ever holds
+  the same value. Made on arm-1, they would pass through the same three places, but
+  the Vault copy would depend on reading them back from arm-1; made on the laptop, the
+  Vault holds a value before arm-1 does.
+- **The akadmin password and its hash**: while the Vault has no
+  `authentik-admin-password`, the script asks for the password twice at a prompt that
+  does not echo, and writes it to the Vault like the other values (JSON on stdin). On
+  later runs it reads the password from the Vault and asks nothing. While the Vault
+  has no `authentik-bootstrap-password-hash`, the password goes on stdin to `python3`
+  on the laptop, which writes the hash in Django's format: `pbkdf2_sha256`, 1 000 000
+  iterations, a 22-character salt from `[A-Za-z0-9]`. These are the defaults of Django
+  5.2, which authentik 2026.11 uses; authentik refuses a bootstrap hash with other
+  parameters ("Password hashes", authentik docs). The password never reaches arm-1,
+  an argument list, the shell history, a file or OpenTofu; arm-1 gets only the hash.
+  authentik applies the hash only before setup is done, and once akadmin has a
+  usable password its initial-setup flow refuses everyone (policy
+  `default-oobe-password-usable` in `blueprints/default/flow-oobe.yaml`). A Vault
+  that already holds the hash but not the password (from an earlier version of the
+  script) gets the password at the next run; type authentik's current one.
+
+A "kept" Secret that already exists on arm-1 must hold its Vault value; if one
+differs, the script stops before it writes anything to the Vault or to arm-1 and
+names the Secret. It compares first (a `check-only` pass of the same script on
+arm-1), then writes the Vault copies, then the Secrets.
+
+The script labels namespace `authentik` for Pod Security Admission on every run:
+`pod-security.kubernetes.io/enforce=baseline`, with `warn` and `audit` at
+`restricted`
+([Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/)).
+A pod that breaks the baseline profile is refused; one that breaks only the
+restricted profile is admitted with a warning.
+If the Deployment `cloudflared` exists, the script restarts it so that a new tunnel
+token takes effect.
+
+The OCI CLI is `~/.local/bin/oci` (or `OCI_CLI`), with `OCI_CLI_PROFILE=DEFAULT` and
+`OCI_CLI_AUTH=security_token`. Its session from `oci session authenticate` lasts about
+an hour; the script checks it first (`oci session validate --local`) and stops with a
+hint when it has expired. The vault, its key and its compartment come from the
+`bootstrap/state` outputs `vault_id`, `vault_key_id` and `vault_compartment_id`.
+
+Two more subcommands use the Vault copies:
+
+- `vm-env.sh restore-secrets`: after a rebuild of arm-1, writes every Secret from its
+  Vault copy only. It reads nothing from OpenTofu state and asks for no password.
+- `vm-env.sh check`: compares each Secret value on arm-1 with its Vault copy by
+  SHA-256 and prints one line per Vault name: `match`, `mismatch`, `no Vault copy` or
+  `no working copy`. The akadmin password has no working copy: its line says whether
+  it still matches the bootstrap hash in the Vault (PBKDF2, on the laptop); after a
+  password change in authentik it differs, which is expected. It never prints a value
+  or a hash; it exits 1 unless all nine Secret values match and the password has a
+  Vault copy.
+
+### Steps for authentik, in order
+
+From the repository root on the laptop. First add `TF_VAR_alarm_email` to
+`bootstrap.vars` and `TF_VAR_auth_hostname` to `arm-1.vars`.
+
+```sh
+bootstrap/state/run.sh plan -out=authentik.tfplan   # expected: 13 to add, 0 to change, 0 to destroy
+bootstrap/state/run.sh apply authentik.tfplan
+# confirm the subscription in the email from Oracle Notifications
+bootstrap/arm-1/run.sh plan -out=authentik.tfplan   # expected: 3 to add, 0 to change, 0 to destroy
+bootstrap/arm-1/run.sh apply authentik.tfplan
+~/.local/bin/oci session authenticate               # profile DEFAULT; lasts about an hour
+bootstrap/arm-1/vm-env.sh authentik-secrets         # asks for the akadmin password twice
+bootstrap/arm-1/vm-env.sh check                     # nine "match", then the akadmin password line
+bootstrap/arm-1/vm-env.sh status                    # lists the six Secret names
+```
+
+Plan files are encrypted and gitignored (`*.tfplan`). Any "destroy" or "must be
+replaced" in either plan is a stop. Not yet run.

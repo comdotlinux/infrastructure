@@ -30,7 +30,114 @@ exec "$@"
 EOF
 cat >"$tmp/run.sh" <<'EOF'
 #!/usr/bin/env bash
+echo "$*" >>"$LOG/run.args"
 [[ "$*" == "output -raw tunnel_token" ]] && printf '%s' "$FAKE_TOKEN"
+[[ "$*" == "output -raw authentik_tunnel_token" ]] && printf '%s' "$FAKE_AK_TOKEN"
+exit 0
+EOF
+# bootstrap/state/run.sh: the backup bucket's S3 values and the vault.
+cat >"$tmp/state-run.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$LOG/state-run.args"
+case "$*" in
+  "output -raw vault_id") printf '%s' fake-vault ;;
+  "output -raw vault_key_id") printf '%s' fake-key ;;
+  "output -raw vault_compartment_id") printf '%s' fake-compartment ;;
+  "output -raw backup_s3_access_key_id") printf '%s' fake-access-key-id ;;
+  "output -raw backup_s3_secret_access_key") printf '%s' "$FAKE_S3_SECRET" ;;
+  "output -raw backup_s3_endpoint") printf '%s' https://ns.compat.objectstorage.region-1.example.org ;;
+  "output -raw backup_s3_region") printf '%s' region-1 ;;
+  *) exit 1 ;;
+esac
+EOF
+# k3s kubectl against a directory: $FAKE_ROOT/k8s/<kind>/<name> holds each object.
+cat >"$tmp/bin/k3s" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$LOG/k3s.args"
+[[ $1 == kubectl ]] || exit 1
+shift
+db=$FAKE_ROOT/k8s
+mkdir -p "$db/secret" "$db/deployment"
+[[ $1 == -n ]] && { [[ $2 == authentik ]] || exit 1; shift 2; }
+manifest_name() { sed -n 's/^  name: //p' "$1" | head -n 1; }
+case "$*" in
+  "get namespace authentik") [[ -e $db/namespace ]] ;;
+  "create namespace authentik") [[ ! -e $db/namespace ]] && : >"$db/namespace" ;;
+  "label namespace authentik --overwrite "*) [[ -e $db/namespace ]] && printf '%s\n' "${@:5}" >"$db/namespace" ;;
+  "get secret "*" -o jsonpath={.data."*"}")
+    [[ -e $db/secret/$3 ]] || exit 1
+    key=${5#jsonpath=\{.data.}
+    sed -n "s/^  ${key%\}}: //p" "$db/secret/$3" ;;
+  "get secret "*) [[ -e $db/secret/$3 ]] ;;
+  "get deployment cloudflared") [[ -e $db/deployment/cloudflared ]] ;;
+  "rollout restart deployment cloudflared") : ;;
+  "get secrets -o name") [[ -e $db/namespace ]] && ls "$db/secret" | sed 's|^|secret/|' ;;
+  "apply --server-side --field-manager=vm-env -f -")
+    cat >"$db/in" && mv "$db/in" "$db/secret/$(manifest_name "$db/in")" ;;
+  "create -f -")
+    cat >"$db/in"
+    [[ ! -e $db/secret/$(manifest_name "$db/in") ]] || { echo "AlreadyExists" >&2; exit 1; }
+    mv "$db/in" "$db/secret/$(manifest_name "$db/in")" ;;
+  *) echo "k3s stub: unexpected kubectl $*" >&2; exit 1 ;;
+esac
+EOF
+# The owner's OCI CLI against a fake vault: $FAKE_VAULT/<name>/<version> holds the
+# base64 content of each version, $FAKE_VAULT/<name>/description the description.
+cat >"$tmp/bin/oci" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$LOG/oci.args"
+[[ $OCI_CLI_PROFILE == DEFAULT && $OCI_CLI_AUTH == security_token ]] || { echo "oci stub: not the owner's session" >&2; exit 1; }
+arg() { # arg <option> args...: the value after <option>
+  local want=$1
+  shift
+  while (($#)); do [[ $1 == "$want" ]] && { printf '%s' "$2"; return; }; shift; done
+  return 1
+}
+latest() { find "$FAKE_VAULT/$1" -name '[0-9]*' -printf '%f\n' | sort -n | tail -n 1; }
+content() { # the JSON document on stdin, as the CLI reads it from --from-json file:///dev/stdin
+  [[ $(arg --from-json "$@") == file:///dev/stdin ]] || { echo "oci stub: no --from-json file:///dev/stdin" >&2; exit 1; }
+  sed -n 's/^{"secretContentContent": "\([A-Za-z0-9+\/=]*\)"}$/\1/p'
+}
+case "$1 $2 $3" in
+  "session validate --local") [[ $FAKE_SESSION == valid ]] || { echo "Session has expired" >&2; exit 1; } ;;
+  "vault secret list")
+    [[ $(arg --compartment-id "$@") == fake-compartment && $(arg --vault-id "$@") == fake-vault ]] || exit 1
+    out=
+    for d in "$FAKE_VAULT"/*/; do
+      [[ -d $d ]] || continue
+      n=$(basename "$d")
+      out+="${out:+, }[\"$n\", \"id-$n\"]"
+    done
+    [[ -z $out ]] || printf '[%s]\n' "$out"
+    ;;
+  "vault secret create-base64")
+    [[ $(arg --compartment-id "$@") == fake-compartment && $(arg --vault-id "$@") == fake-vault &&
+      $(arg --key-id "$@") == fake-key && -n $(arg --description "$@") ]] || { echo "oci stub: create without vault, key or description" >&2; exit 1; }
+    n=$(arg --secret-name "$@")
+    [[ ! -e $FAKE_VAULT/$n ]] || { echo "oci stub: $n exists" >&2; exit 1; }
+    c=$(content "$@")
+    [[ -n $c ]] || exit 1
+    mkdir "$FAKE_VAULT/$n"
+    printf '%s' "$c" >"$FAKE_VAULT/$n/1"
+    arg --description "$@" >"$FAKE_VAULT/$n/description"
+    ;;
+  "vault secret update-base64")
+    id=$(arg --secret-id "$@")
+    n=${id#id-}
+    [[ -d $FAKE_VAULT/$n ]] || exit 1
+    c=$(content "$@")
+    [[ -n $c ]] || exit 1
+    printf '%s' "$c" >"$FAKE_VAULT/$n/$(($(latest "$n") + 1))"
+    ;;
+  "secrets secret-bundle get")
+    id=$(arg --secret-id "$@")
+    n=${id#id-}
+    [[ -d $FAKE_VAULT/$n ]] || exit 1
+    cat "$FAKE_VAULT/$n/$(latest "$n")"
+    echo
+    ;;
+  *) echo "oci stub: unexpected oci $*" >&2; exit 1 ;;
+esac
 EOF
 # The download and the checksum: only FAKE_BINARY with the pinned sum passes.
 cat >"$tmp/bin/curl" <<'EOF'
@@ -39,10 +146,13 @@ echo "$*" >>"$LOG/curl.args"
 while [[ $1 != -o ]]; do shift; done
 printf '%s' "$FAKE_DOWNLOAD" >"$2"
 EOF
-cat >"$tmp/bin/sha256sum" <<'EOF'
+# Only the checksum check (-c) is faked; hashing itself (vm-env.sh check) is real.
+real_sha256sum=$(command -v sha256sum)
+cat >"$tmp/bin/sha256sum" <<EOF
 #!/usr/bin/env bash
+[[ \${1:-} == -c ]] || exec "$real_sha256sum" "\$@"
 read -r sum file
-[[ $sum == "$PINNED" && -f $file && $(<"$file") == fake-cloudflared-binary ]]
+[[ \$sum == "\$PINNED" && -f \$file && \$(<"\$file") == fake-cloudflared-binary ]]
 EOF
 cat >"$tmp/bin/useradd" <<'EOF'
 #!/usr/bin/env bash
@@ -89,8 +199,9 @@ if [[ \${FAKE_GREP:-} && \$1 == -v && \${*: -1} == */authorized_keys ]]; then
 fi
 exec "$real_grep" "\$@"
 EOF
-chmod +x "$tmp/bin/"* "$tmp/run.sh"
-printf 'export ARM1_SSH=user@vm.example.org\n' >"$tmp/conf/arm-1.vars"
+chmod +x "$tmp/bin/"* "$tmp/run.sh" "$tmp/state-run.sh"
+vars='export ARM1_SSH=user@vm.example.org TF_VAR_auth_hostname=auth.example.org'
+printf '%s\n' "$vars" >"$tmp/conf/arm-1.vars"
 # The CI public key, as github-env.sh rotate-key leaves it in the config directory.
 ssh-keygen -q -t ed25519 -N '' -C arm-1-ci -f "$tmp/key"
 cp "$tmp/key.pub" "$tmp/conf/arm-1-ci-ed25519.pub"
@@ -102,6 +213,8 @@ owner_keys=$'ssh-ed25519 AAAAowner1 owner@laptop\n# comment line\nsk-ssh-ed25519
 
 export PATH="$tmp/bin:$PATH" INFRA_CONFIG_DIR="$tmp/conf" LOG="$log" ARM1_RUN_SH="$tmp/run.sh"
 export PINNED="$pinned" FAKE_TOKEN="$token" FAKE_DOWNLOAD=fake-cloudflared-binary FAKE_SSHD_T=''
+export STATE_RUN_SH="$tmp/state-run.sh" FAKE_AK_TOKEN=fake-authentik-tunnel-token-0123456789
+export FAKE_S3_SECRET=fake-s3-secret-0123456789 OCI_CLI="$tmp/bin/oci" FAKE_SESSION=valid
 failures=0
 fail() { echo "FAIL $*"; failures=$((failures + 1)); }
 ok() { echo "ok   $*"; }
@@ -210,7 +323,7 @@ check 1 "ci-user, ubuntu missing" ci-user
 
 # A separate CI user: created, with sudo without a password.
 reset
-printf 'export ARM1_SSH=user@vm.example.org ARM1_CI_USER=ci-deploy\n' >"$tmp/conf/arm-1.vars"
+printf '%s ARM1_CI_USER=ci-deploy\n' "$vars" >"$tmp/conf/arm-1.vars"
 check 0 "ci-user, ci-deploy" ci-user
 ak="$root/home/ci-deploy/.ssh/authorized_keys"
 [[ $(<"$ak") == "$ci_line" ]] || fail "ci-deploy authorized_keys: $(cat "$ak")"
@@ -227,13 +340,181 @@ FAKE_SSHD_T=$'allowusers ubuntu ci-deploy@127.0.0.1 ci-deploy@::1\n' check 0 "ci
 grep -q WARNING "$tmp/out" && fail "warning although AllowUsers names ci-deploy"
 check 0 "remove-ci-key, ci-deploy" remove-ci-key
 [[ ! -s $ak ]] || fail "CI key still installed"
-printf 'export ARM1_SSH=user@vm.example.org\n' >"$tmp/conf/arm-1.vars"
+printf '%s\n' "$vars" >"$tmp/conf/arm-1.vars"
 
 reset
 mv "$tmp/conf/arm-1-ci-ed25519.pub" "$tmp/pub.moved"
 check 1 "ci-user without a public key" ci-user
 mv "$tmp/pub.moved" "$tmp/conf/arm-1-ci-ed25519.pub"
 grep -q 'PRIVATE KEY' "$log"/*.args "$tmp/out" 2>/dev/null && fail "a private key appeared"
+
+# authentik-secrets, restore-secrets, check: Vault copies first, then the Secrets of
+# namespace authentik, from stdin values only.
+password='correct horse battery staple'
+printf '%s\n%s\n' "$password" "$password" >"$tmp/pw"
+# value <secret> <key>: the decoded value in the fake cluster.
+value() { sed -n "s/^  $2: //p" "$root/k8s/secret/$1" | base64 -d; }
+# vault <name>: the decoded current version in the fake vault.
+vault() { local d=$FAKE_VAULT/$1; base64 -d <"$d/$(find "$d" -name '[0-9]*' -printf '%f\n' | sort -n | tail -n 1)"; }
+versions() { find "$FAKE_VAULT/$1" -name '[0-9]*' | wc -l; }
+# Every Vault name with its Secret and key, as vm-env.sh lists them.
+items=$(sed -n "/^vault_items='/,/'\$/p" "$here/vm-env.sh" | sed "s/^vault_items='//; s/'\$//")
+[[ $(grep -c . <<<"$items") == 9 ]] || fail "expected 9 Vault items, got: $items"
+no_secret_value() { # name: no secret value, plain or base64, in an argument list or the output
+  local v
+  for v in "$FAKE_AK_TOKEN" "$FAKE_S3_SECRET" "$password" "$(vault authentik-secret-key 2>/dev/null)" \
+    "$(vault authentik-db-owner-password 2>/dev/null)" "$(vault authentik-bootstrap-password-hash 2>/dev/null)"; do
+    [[ -n $v ]] || continue
+    for w in "$v" "$(printf '%s' "$v" | base64 -w0)"; do
+      grep -qF -- "$w" "$log"/*.args && fail "$1: a secret value appeared in an argument list"
+      grep -qF -- "$w" "$tmp/out" && fail "$1: a secret value was printed"
+    done
+  done
+  return 0
+}
+same_as_vault() { # name: every Secret value equals its Vault copy
+  local name secret key
+  while read -r name secret _ key _; do
+    [[ $(value "$secret" "$key") == "$(vault "$name")" ]] || fail "$1: $secret/$key differs from Vault $name"
+  done <<<"$items"
+}
+new_vault() { vn=$((${vn:-0} + 1)); export FAKE_VAULT="$tmp/vault.$vn"; mkdir "$FAKE_VAULT"; }
+
+reset
+new_vault
+check 0 "authentik-secrets" authentik-secrets <"$tmp/pw"
+[[ -e $root/k8s/namespace ]] || fail "namespace authentik not created"
+grep -qx 'pod-security.kubernetes.io/enforce=baseline' "$root/k8s/namespace" || fail "namespace authentik: baseline not enforced"
+grep -qx 'pod-security.kubernetes.io/warn=restricted' "$root/k8s/namespace" || fail "namespace authentik: no restricted warning"
+while read -r name _; do
+  [[ $(versions "$name") == 1 ]] || fail "Vault $name: not exactly one version"
+  [[ $(<"$FAKE_VAULT/$name/description") == *"in namespace authentik on arm-1"* ]] || fail "Vault $name: no description"
+done <<<"$items"
+same_as_vault "authentik-secrets"
+[[ $(value cloudflared-authentik token) == "$FAKE_AK_TOKEN" ]] || fail "tunnel token Secret wrong"
+[[ $(value backup-s3 ACCESS_KEY_ID) == fake-access-key-id && $(value backup-s3 ACCESS_SECRET_KEY) == "$FAKE_S3_SECRET" ]] ||
+  fail "backup-s3 keys wrong"
+[[ $(value backup-s3 ENDPOINT_URL) == https://ns.compat.objectstorage.region-1.example.org && $(value backup-s3 REGION) == region-1 ]] ||
+  fail "backup-s3 endpoint or region wrong"
+[[ $(value authentik-env AUTHENTIK_WEB__BASE_URL) == https://auth.example.org ]] || fail "base URL wrong"
+[[ $(value authentik-secret-key AUTHENTIK_SECRET_KEY | base64 -d | wc -c) == 60 ]] || fail "secret key is not 60 random bytes"
+[[ $(value authentik-db-owner password | base64 -d | wc -c) == 32 ]] || fail "database password is not 32 random bytes"
+[[ $(value authentik-db-owner username) == authentik ]] || fail "database user name is not authentik"
+grep -qx 'type: kubernetes.io/basic-auth' "$root/k8s/secret/authentik-db-owner" || fail "authentik-db-owner is not basic-auth"
+hash=$(value authentik-bootstrap AUTHENTIK_BOOTSTRAP_PASSWORD_HASH)
+# The hash Django's PBKDF2PasswordHasher would accept for this password.
+printf '%s' "$password" | python3 -c 'import base64, hashlib, re, sys
+algo, it, salt, digest = sys.argv[1].split("$")
+assert algo == "pbkdf2_sha256" and it == "1000000" and re.fullmatch("[A-Za-z0-9]{22}", salt), sys.argv[1][:30]
+pw = sys.stdin.buffer.read()
+assert base64.b64decode(digest) == hashlib.pbkdf2_hmac("sha256", pw, salt.encode(), 1000000)' "$hash" ||
+  fail "password hash is not pbkdf2_sha256 with 1000000 iterations of this password"
+grep -q 'apply --server-side' "$log/k3s.args" || fail "kubectl apply is not server-side (it would copy values into an annotation)"
+grep -q -- '--from-literal' "$log/k3s.args" && fail "kubectl got a value on its command line"
+[[ $(grep -c -- '--from-json file:///dev/stdin' "$log/oci.args") == 10 ]] || fail "not every Vault write read its value from stdin"
+# The akadmin password: in the Vault only, never on arm-1.
+[[ $(versions authentik-admin-password) == 1 && $(vault authentik-admin-password) == "$password" ]] ||
+  fail "akadmin password not in the Vault"
+[[ $(<"$FAKE_VAULT/authentik-admin-password/description") == *"only in the Vault"* ]] || fail "akadmin password: no description"
+grep -rqF -- "$password" "$root" && fail "akadmin password reached arm-1"
+grep -rqF -- "$(printf '%s' "$password" | base64 -w0)" "$root" && fail "akadmin password reached arm-1 (base64)"
+no_secret_value "authentik-secrets"
+
+secret_key=$(value authentik-secret-key AUTHENTIK_SECRET_KEY)
+FAKE_AK_TOKEN=fake-authentik-tunnel-token-rotated check 0 "authentik-secrets again, no password asked" authentik-secrets </dev/null
+[[ $(value cloudflared-authentik token) == fake-authentik-tunnel-token-rotated ]] || fail "tunnel token not replaced"
+[[ $(versions authentik-tunnel-token) == 2 && $(vault authentik-tunnel-token) == fake-authentik-tunnel-token-rotated ]] ||
+  fail "rotated tunnel token is not a second Vault version"
+for name in authentik-secret-key authentik-db-owner-password authentik-bootstrap-password-hash authentik-admin-password authentik-backup-s3-secret-access-key; do
+  [[ $(versions "$name") == 1 ]] || fail "Vault $name: a new version without a change"
+done
+[[ $(value authentik-secret-key AUTHENTIK_SECRET_KEY) == "$secret_key" ]] || fail "secret key replaced on a second run"
+[[ $(value authentik-bootstrap AUTHENTIK_BOOTSTRAP_PASSWORD_HASH) == "$hash" ]] || fail "password hash replaced"
+grep -q 'rollout restart' "$log/k3s.args" && fail "restarted a cloudflared deployment that does not exist"
+: >"$root/k8s/deployment/cloudflared"
+FAKE_AK_TOKEN=fake-authentik-tunnel-token-rotated check 0 "authentik-secrets with cloudflared deployed" authentik-secrets </dev/null
+grep -qx 'kubectl -n authentik rollout restart deployment cloudflared' "$log/k3s.args" || fail "cloudflared not restarted"
+check 0 "status, authentik Secrets" status
+grep -qx 'secret/authentik-env' "$tmp/out" || fail "status: Secret names missing"
+no_secret_value "status"
+
+export FAKE_AK_TOKEN=fake-authentik-tunnel-token-rotated
+check 0 "check, all match" check
+[[ $(grep -c ': match$' "$tmp/out") == 9 ]] || fail "check: not 9 matches: $(cat "$tmp/out")"
+grep -qx 'authentik-admin-password: Vault only; matches the bootstrap hash' "$tmp/out" ||
+  fail "check: akadmin password not compared with the hash"
+grep -qE '[0-9a-f]{64}' "$tmp/out" && fail "check printed a hash"
+no_secret_value "check"
+# The owner changed the akadmin password in authentik and wrote a new Vault version.
+printf '%s' "$(printf 'changed in authentik' | base64 -w0)" >"$FAKE_VAULT/authentik-admin-password/2"
+check 0 "check, akadmin password changed" check
+grep -qx 'authentik-admin-password: Vault only; differs from the bootstrap hash (normal after a change in authentik)' "$tmp/out" ||
+  fail "check: changed akadmin password not reported"
+mv "$FAKE_VAULT/authentik-admin-password/2" "$tmp/admin-pw-2.moved"
+
+# A working copy changed behind the script's back: check reports it, a run refuses it.
+sed -i "s/^  AUTHENTIK_SECRET_KEY: .*/  AUTHENTIK_SECRET_KEY: $(printf other | base64 -w0)/" "$root/k8s/secret/authentik-secret-key"
+check 1 "check, secret key changed on arm-1" check
+grep -qx 'authentik-secret-key: mismatch' "$tmp/out" || fail "check: mismatch not reported"
+[[ $(grep -c ': match$' "$tmp/out") == 8 ]] || fail "check: the other 8 do not match"
+cp "$root/k8s/secret/cloudflared-authentik" "$tmp/token.before"
+check 1 "authentik-secrets, working copy differs from Vault" authentik-secrets </dev/null
+grep -q 'differs from the Vault copy; nothing written' "$tmp/out" || fail "no reason given for the refusal"
+cmp -s "$root/k8s/secret/cloudflared-authentik" "$tmp/token.before" || fail "a Secret written although a once value differs"
+# A refused run writes nothing to the Vault either: not a changed state value, and not
+# a new once value made because its Vault copy is gone while the Secret still exists.
+tokens=$(versions authentik-tunnel-token)
+FAKE_AK_TOKEN=fake-authentik-tunnel-token-refused check 1 "authentik-secrets, refused, changed token" authentik-secrets </dev/null
+[[ $(versions authentik-tunnel-token) == "$tokens" ]] || fail "a refused run added a Vault version"
+mv "$FAKE_VAULT/authentik-secret-key" "$tmp/secret-key.moved"
+check 1 "authentik-secrets, refused, Vault copy gone" authentik-secrets </dev/null
+[[ ! -e $FAKE_VAULT/authentik-secret-key ]] || fail "a refused run created a Vault copy"
+mv "$tmp/secret-key.moved" "$FAKE_VAULT/authentik-secret-key"
+mv "$root/k8s/secret/authentik-bootstrap" "$tmp/bootstrap.moved"
+check 1 "check, a Secret missing on arm-1" check
+grep -qx 'authentik-bootstrap-password-hash: no working copy' "$tmp/out" || fail "check: missing working copy not reported"
+
+# Rebuild: a fresh arm-1, everything from the Vault, nothing from state, no password.
+reset
+FAKE_AK_TOKEN='' FAKE_S3_SECRET='' check 0 "restore-secrets" restore-secrets </dev/null
+same_as_vault "restore-secrets"
+[[ $(value authentik-secret-key AUTHENTIK_SECRET_KEY) == "$secret_key" ]] || fail "restore: not the original secret key"
+grep -q 'backup_s3\|tunnel_token' "$log"/run.args "$log"/state-run.args 2>/dev/null && fail "restore read values from OpenTofu state"
+no_secret_value "restore-secrets"
+check 0 "check after restore" check
+[[ $(grep -c ': match$' "$tmp/out") == 9 ]] || fail "check after restore: not 9 matches"
+
+# A Vault from before the password had a copy: the owner types it once, the hash stays.
+mv "$FAKE_VAULT/authentik-admin-password" "$tmp/admin-pw.moved"
+check 1 "check, no Vault copy of the akadmin password" check
+grep -qx 'authentik-admin-password: no Vault copy' "$tmp/out" || fail "check: missing akadmin password not reported"
+check 0 "authentik-secrets, akadmin password added to the Vault" authentik-secrets <"$tmp/pw"
+[[ $(vault authentik-admin-password) == "$password" && $(versions authentik-bootstrap-password-hash) == 1 ]] ||
+  fail "akadmin password not stored, or the hash changed"
+no_secret_value "authentik-secrets, akadmin password added"
+
+# The OCI session has expired: nothing is written anywhere.
+reset
+new_vault
+FAKE_SESSION=expired check 1 "authentik-secrets, session expired" authentik-secrets <"$tmp/pw"
+grep -q 'oci session authenticate\|session authenticate' "$tmp/out" || fail "no hint to run oci session authenticate"
+[[ -z $(ls "$FAKE_VAULT") && ! -e $root/k8s/namespace ]] || fail "something written without a session"
+FAKE_SESSION=expired check 1 "check, session expired" check
+check 1 "restore-secrets, empty vault" restore-secrets </dev/null
+grep -q 'no Vault copy' "$tmp/out" || fail "restore-secrets: missing Vault copy not named"
+[[ ! -e $root/k8s/namespace ]] || fail "restore-secrets wrote to arm-1 from an empty vault"
+
+printf 'one\ntwo\n' >"$tmp/pw-differ"
+check 1 "authentik-secrets, passwords differ" authentik-secrets <"$tmp/pw-differ"
+check 1 "authentik-secrets, empty password" authentik-secrets </dev/null
+FAKE_AK_TOKEN='' check 1 "authentik-secrets, no tunnel token" authentik-secrets <"$tmp/pw"
+FAKE_S3_SECRET='' check 1 "authentik-secrets, no S3 secret" authentik-secrets <"$tmp/pw"
+[[ -z $(ls "$FAKE_VAULT") ]] || fail "a failed run wrote to the Vault"
+printf 'export ARM1_SSH=user@vm.example.org TF_VAR_auth_hostname=-bad\n' >"$tmp/conf/arm-1.vars"
+check 1 "authentik-secrets, bad hostname" authentik-secrets <"$tmp/pw"
+printf '%s\n' "$vars" >"$tmp/conf/arm-1.vars"
+[[ -z $(ls "$FAKE_VAULT") ]] || fail "a Vault secret written by a failed run"
+[[ ! -e $root/k8s/namespace && -z $(ls "$root/k8s/secret" 2>/dev/null) ]] || fail "arm-1 written by a failed run"
 
 check 1 "unknown subcommand" install
 

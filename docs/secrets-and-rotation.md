@@ -4,11 +4,14 @@ No secret is in this repository. Every OpenTofu variable or output that carries 
 secret or an account identifier is `sensitive = true`, because Digger posts plans as
 public pull request comments.
 
-Secrets live in two places:
+Secrets live in three kinds of places:
 
 - the GitHub environment `production`: only what a Digger job needs before it can
   reach OCI;
-- the Oracle Vault from `bootstrap/state`: everything else.
+- the Oracle Vault from `bootstrap/state`: a copy of every authentik value
+  (not yet written; see [Oracle Vault](#oracle-vault));
+- local OpenTofu state, the VMs and the owner's password manager: the rest, listed in
+  [Secrets not in the Vault](#secrets-not-in-the-vault).
 
 ## GitHub environment `production`
 
@@ -204,20 +207,262 @@ Either one cuts CI off from arm-1; open sessions run until they end.
    (`authorized_keys.bak-<time>`); every other line stays. To restore it:
    `vm-env.sh ci-user` (same public key) or `rotate-key` (new key).
 
+## authentik on arm-1
+
+Written, not yet applied. The Secrets of the namespace `authentik`
+([bootstrap.md](bootstrap.md#secrets-for-authentik)) never pass through GitHub or a
+pipeline state: they are made on the laptop or come from the laptop's local OpenTofu
+state, get an Oracle Vault copy, and reach the cluster over the owner's SSH session.
+`stacks/authentik` names them only. CloudNativePG takes the database owner's password
+from `authentik-db-owner`; the superuser Secret is disabled.
+
+| Secret                  | Key                                 | Made by                                   | Vault secret name                       | Readers                     |
+| ----------------------- | ----------------------------------- | ----------------------------------------- | --------------------------------------- | --------------------------- |
+| `cloudflared-authentik` | `token`                             | Cloudflare, `bootstrap/arm-1` local state | `authentik-tunnel-token`                | cloudflared pod             |
+| `authentik-env`         | `AUTHENTIK_WEB__BASE_URL`           | `arm-1.vars`                              | `authentik-base-url`                    | authentik server and worker |
+| `backup-s3`             | `ACCESS_KEY_ID`                     | Oracle, `bootstrap/state` local state     | `authentik-backup-s3-access-key-id`     | Barman Cloud in the DB pod  |
+| `backup-s3`             | `ACCESS_SECRET_KEY`                 | Oracle, `bootstrap/state` local state     | `authentik-backup-s3-secret-access-key` | Barman Cloud in the DB pod  |
+| `backup-s3`             | `ENDPOINT_URL`                      | `bootstrap/state` local state             | `authentik-backup-s3-endpoint`          | Barman Cloud in the DB pod  |
+| `backup-s3`             | `REGION`                            | `bootstrap/state` local state             | `authentik-backup-s3-region`            | Barman Cloud in the DB pod  |
+| `authentik-secret-key`  | `AUTHENTIK_SECRET_KEY`              | `openssl rand 60` on the laptop           | `authentik-secret-key`                  | authentik server and worker |
+| `authentik-db-owner`    | `password`                          | `openssl rand -base64 32` on the laptop   | `authentik-db-owner-password`           | authentik, CloudNativePG    |
+| `authentik-bootstrap`   | `AUTHENTIK_BOOTSTRAP_PASSWORD_HASH` | hash of the owner's password, on laptop   | `authentik-bootstrap-password-hash`     | authentik, first start only |
+| none (Vault only)       | akadmin password                    | the owner, at the `vm-env.sh` prompt      | `authentik-admin-password`              | the owner                   |
+
+Anyone with root on arm-1 (the owner, and the CI key: see
+[arm-1 CI access](#arm-1-ci-access)) can read the Secrets, and so can every Digger job
+that gets the k3s kubeconfig, which is cluster admin ([platform.md](platform.md)): a
+plan from a pull request's head, once the owner approves it, could read every working
+copy in namespace `authentik`. CI cannot read the Vault copies; it can read every
+working copy in namespace `authentik` (cluster-admin kubeconfig, root over SSH). The
+owner's plan review is the barrier. Only the owner's OCI session reads the Vault copies
+(see [Oracle Vault](#oracle-vault)).
+The tunnel token and the backup key were in the laptop's encrypted local state before
+they had a Vault copy; they stay there too.
+
+The akadmin password itself is in the Vault (`authentik-admin-password`) and in the
+owner's password manager, never on arm-1: the cluster holds only its hash.
+
+### Rotation for authentik
+
+Each recipe updates the Vault copy in the same step as the working copy:
+`vm-env.sh authentik-secrets` adds a Vault version for every changed value before it
+writes anything to arm-1. Afterwards `bootstrap/arm-1/vm-env.sh check` must print nine
+`match` lines and a line for the akadmin password.
+
+- **Backup S3 key, with two keys overlapping** (Oracle allows two Customer Secret Keys
+  per user): `bootstrap/state/run.sh state rm
+  oci_identity_domains_customer_secret_key.backup_s3` (the old key stays valid in
+  Oracle), `bootstrap/state/run.sh plan -out=key.tfplan` (1 to add), apply it,
+  `oci session authenticate`, `bootstrap/arm-1/vm-env.sh authentik-secrets` (new Vault
+  versions of the key ID and secret, then `backup-s3`), check that WAL archiving
+  continues (`ContinuousArchiving` condition of the Cluster), then delete the old key
+  in the OCI Console (identity domain, user `authentik-backup-s3`, Customer secret
+  keys). Barman Cloud reads the Secret for every command, so no restart is needed. Not
+  yet performed.
+- **Tunnel token**: `bootstrap/arm-1/run.sh plan -replace=cloudflare_zero_trust_tunnel_cloudflared.authentik
+  -out=tunnel.tfplan`, apply it, then `vm-env.sh authentik-secrets`, which adds a
+  Vault version and restarts cloudflared. The login page is down from the apply until
+  the restart. Not yet performed.
+- **`AUTHENTIK_SECRET_KEY`: never rotated.** authentik signs sessions and other data
+  with it; a new key logs everybody out and makes data signed with the old key
+  unreadable. `vm-env.sh` never replaces it, on arm-1 or in the Vault.
+- **Database owner password**, only if it leaked: add a Vault version of
+  `authentik-db-owner-password` with a new value (see
+  [Writing a new version](#writing-a-new-version), generated variant), then on arm-1
+  `sudo k3s kubectl -n authentik delete secret authentik-db-owner`, then
+  `vm-env.sh restore-secrets`, which creates it again from the Vault. The CloudNativePG
+  instance manager sets the role's password whenever that Secret's resource version
+  changes (`reconcileUser` in `internal/management/controller/instance_controller.go`,
+  release-1.31). Then `sudo k3s kubectl -n authentik rollout restart deployment
+  authentik-server authentik-worker`. authentik cannot reach the database between the
+  password change and the restart. Not yet performed.
+- **akadmin password**: change it in authentik (user interface, Settings, Change
+  password), in the password manager, and in the Vault: a new version of
+  `authentik-admin-password`, typed at the prompt as in
+  [Writing a new version](#writing-a-new-version). `vm-env.sh check` then reports the
+  password as different from the bootstrap hash, which is expected. The hash
+  in `authentik-bootstrap` and its Vault copy then describe the first password only.
+  Both stay: `stacks/authentik` requires the Secret, so authentik never starts
+  without a bootstrap password and an open initial setup. authentik applies the hash
+  only while the instance is not yet set up ("Only read on the first startup",
+  authentik docs, "Automated install"; `authentik/core/setup/signals.py` skips it
+  once setup is done), so an old hash never resets the password.
+
 ## Oracle Vault
 
-Every other secret goes into the Oracle Vault from `bootstrap/state` (applied, still
-empty): a shared vault (`DEFAULT` type) with a software-protected AES-256 master key,
-both free. The plan fails if either changes to a paid type, and the quota
-`no-private-vault` forbids paid Virtual Private Vaults. The CI service user may read
-and manage secrets in this vault only, with this key only.
+The vault from `bootstrap/state`: a shared vault (`DEFAULT` type) with a
+software-protected AES-256 master key, both free. The plan fails if either changes to
+a paid type, and the quota `no-private-vault` forbids paid Virtual Private Vaults.
+Applied; empty until `vm-env.sh authentik-secrets` first runs (not yet run). After that
+run it holds the ten authentik secrets above.
 
+- Values that must not be in any OpenTofu state are written from the laptop with the
+  owner's OCI CLI session, as `vm-env.sh` does for authentik.
 - Owner-entered secrets (for example OAuth client secrets) are created in the OCI
   Console and adopted with `tofu import` plus
   `lifecycle { ignore_changes = [secret_content] }`. Never write their value from
   OpenTofu.
-- Secrets generated during a run are written by OpenTofu.
 - `micro-1` keeps its own local `secrets.env`.
+
+### Free tier limits
+
+Oracle's [Always Free resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)
+page, section Vault: "All master encryption keys protected by software are free", "150
+total Always Free secrets (across any number of vaults)" and "40 secret versions of
+any given secret (including up to 20 in some form of active use and 20 pending
+deletion)". Virtual private vaults are not included. Step 4 of milestone 2 adds 10
+secrets, 10 of 150. Each rotation adds one version of the secrets it changes; a secret
+near 20 versions needs its old versions scheduled for deletion first.
+
+### Names
+
+`<service>-<value>`, lowercase with hyphens: the service the value belongs to, then
+what it is, close to the Secret and key it mirrors (`authentik-backup-s3-region` for
+`backup-s3`/`REGION`). Each secret's description names its working copy, for example
+`backup-s3/REGION in namespace authentik on arm-1, bootstrap/arm-1/vm-env.sh`. Names
+and descriptions hold no values or identifiers.
+
+### Who may read and write
+
+- **The owner**, with the session of `oci session authenticate` on the laptop. The
+  owner's user administers the tenancy, so creating, updating and reading secrets
+  needs no new policy.
+- **The CI user** (`github-ci` policy): `use vaults` and `use keys` on this vault and
+  key, `inspect secrets` in this vault (names and metadata, no content), and
+  `manage secrets` and `read secret-bundles` in this vault for every secret whose name
+  does not start with `authentik-`
+  (`target.secret.name != /authentik-*/`; the variable from
+  [Vault policy reference](https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/keypolicyreference.htm),
+  the pattern syntax from
+  [Policy Syntax](https://docs.oracle.com/en-us/iaas/Content/Identity/Concepts/policysyntax.htm)).
+  So no Digger job can read, change or schedule the deletion of an authentik Vault
+  copy; the working copies on arm-1 stay readable from CI (see
+  [authentik on arm-1](#authentik-on-arm-1)). No pipeline reads the Vault yet. A request that carries no secret name fails the
+  condition and is declined ("Variables Not Applicable to a Request Result in a
+  Declined Request", same page); listing works through `inspect secrets`. Not yet
+  tested: that Oracle evaluates `!=` against a pattern as written, and whether
+  `CreateSecret` carries `target.secret.name` (if not, CI cannot create secrets until
+  the policy grants it separately).
+
+  Owner test, not yet run. It needs the CI identity, which exists only inside an
+  approved `production` job after the `OCI login` step of
+  `.github/workflows/digger_workflow.yml`. Use two dummy secrets, never a real
+  authentik copy, so that a failed restriction leaks nothing into the public log:
+
+  1. On the laptop, create `ci-policy-test` and `authentik-ci-policy-test` in the vault,
+     each with the value `test` (as in [Writing a new version](#writing-a-new-version),
+     with `create-base64`).
+  2. On a throwaway branch, add a step after `OCI login` with
+     `env: { OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }} }`. It looks the vault
+     up at run time and prints only exit codes and names:
+
+     ```sh
+     vault=$(oci kms management vault list --compartment-id "$OCI_TENANCY_OCID" --all \
+       --query 'data[?"display-name"==`secret-store` && "lifecycle-state"==`ACTIVE`].id | [0]' \
+       --raw-output 2>/dev/null)
+     echo "vault lookup: exit $?"
+     [[ -n $vault ]] || { echo "vault lookup: no vault; test void"; exit 1; }
+     for n in ci-policy-test authentik-ci-policy-test; do
+       oci secrets secret-bundle get-secret-bundle-by-name --vault-id "$vault" \
+         --secret-name "$n" >/dev/null 2>&1
+       echo "$n: exit $?"
+     done
+     ```
+
+     Never put the vault's OCID in the workflow file or in any commit: the pull
+     request's `refs/pull/<n>/head` keeps it after the branch is deleted. The lookup
+     may itself be declined, because the CI user's `use vaults` carries a
+     `target.vault.id` condition that a list request may not have; then the run prints
+     `test void`. In that case give the step the OCID through a temporary secret of the
+     `production` environment instead, and delete that secret after the run.
+  3. Open a normal pull request, not a draft (`digger.yml` sets
+     `allow_draft_prs: false`, so a draft gets no Digger job), approve its
+     `production` run, and expect `ci-policy-test: exit 0` and a non-zero exit for
+     `authentik-ci-policy-test` (Oracle answers `NotAuthorizedOrNotFound`). Never merge
+     it: close it, delete the branch, and schedule both test secrets for deletion in
+     the Console.
+
+### Reading a secret
+
+These commands print the secret to the terminal. Agents never run them.
+
+```sh
+export OCI_CLI_PROFILE=DEFAULT OCI_CLI_AUTH=security_token
+~/.local/bin/oci session authenticate
+vault=$(bootstrap/state/run.sh output -raw vault_id)
+compartment=$(bootstrap/state/run.sh output -raw vault_compartment_id)
+~/.local/bin/oci vault secret list --compartment-id "$compartment" --vault-id "$vault" --all \
+  --query 'data[].["secret-name", "lifecycle-state"]' --output table
+~/.local/bin/oci secrets secret-bundle get-secret-bundle-by-name --vault-id "$vault" \
+  --secret-name authentik-secret-key --query 'data."secret-bundle-content".content' \
+  --raw-output | base64 -d; echo
+```
+
+`get-secret-bundle-by-name` returns the version marked `CURRENT` unless `--stage`,
+`--version-number` or `--secret-version-name` says otherwise. In the Console: the
+vault `secret-store`, Secrets, the secret, its Versions list, then the Actions menu of
+a version, "View Secret Contents", with "Show decoded Based64 digit"
+([Getting a Secret's Contents](https://docs.oracle.com/en-us/iaas/Content/secret-management/Tasks/get-secrets-contents.htm)).
+
+### Writing a new version
+
+Updating the content creates a new version and makes it current. The value goes to
+the CLI as JSON on stdin; `--from-json file:///dev/stdin` keeps it out of the argument
+list and the shell history. Typed at a prompt that does not echo:
+
+```sh
+id=$(~/.local/bin/oci vault secret list --compartment-id "$compartment" --vault-id "$vault" \
+  --name authentik-tunnel-token --lifecycle-state ACTIVE --query 'data[0].id' --raw-output)
+IFS= read -rs v
+printf '{"secretContentContent": "%s"}' "$(printf '%s' "$v" | base64 -w0)" |
+  ~/.local/bin/oci vault secret update-base64 --secret-id "$id" --force \
+    --from-json file:///dev/stdin >/dev/null
+unset v
+```
+
+Generated, never shown:
+
+```sh
+printf '{"secretContentContent": "%s"}' "$(openssl rand -base64 32 | tr -d '\n' | base64 -w0)" |
+  ~/.local/bin/oci vault secret update-base64 --secret-id "$id" --force \
+    --from-json file:///dev/stdin >/dev/null
+```
+
+`vm-env.sh` writes the same way, with `create-base64` for a new secret. Commands and
+options: OCI CLI reference for
+[`vault secret create-base64`](https://docs.oracle.com/en-us/iaas/tools/oci-cli/latest/oci_cli_docs/cmdref/vault/secret/create-base64.html),
+[`vault secret update-base64`](https://docs.oracle.com/en-us/iaas/tools/oci-cli/latest/oci_cli_docs/cmdref/vault/secret/update-base64.html),
+[`vault secret list`](https://docs.oracle.com/en-us/iaas/tools/oci-cli/latest/oci_cli_docs/cmdref/vault/secret/list.html),
+[`secrets secret-bundle get`](https://docs.oracle.com/en-us/iaas/tools/oci-cli/latest/oci_cli_docs/cmdref/secrets/secret-bundle/get.html),
+[`get-secret-bundle-by-name`](https://docs.oracle.com/en-us/iaas/tools/oci-cli/latest/oci_cli_docs/cmdref/secrets/secret-bundle/get-secret-bundle-by-name.html)
+and [`session validate`](https://docs.oracle.com/en-us/iaas/tools/oci-cli/latest/oci_cli_docs/cmdref/session/validate.html).
+The request bodies were checked offline against a local stand-in server with OCI CLI
+3.98.0: the content arrives in the body, not in the command line. Not yet run against
+the vault.
+
+### Secrets not in the Vault
+
+Existing secrets stay where they are; none was moved. Eight secrets from milestone 1
+and `bootstrap/arm-1` have no Vault copy:
+
+1. `OCI_CLIENT_SECRET`: `production` environment, `bootstrap/state` local state.
+2. `STATE_S3_SECRET_ACCESS_KEY`: `production` environment, `bootstrap/state` local
+   state.
+3. `STATE_PASSPHRASE`: `production` environment, the owner's password manager, the
+   laptop.
+4. `ARM1_ACCESS_CLIENT_SECRET`, the `arm-1-ci` service token: `production`
+   environment, `bootstrap/arm-1` local state.
+5. `ARM1_SSH_PRIVATE_KEY`, the CI SSH key: `production` environment only.
+6. The micro-1 tunnel token: `bootstrap/micro-1` local state, micro-1's `secrets.env`.
+7. The `arm-1-ci` tunnel token: `bootstrap/arm-1` local state,
+   `/etc/cloudflared-arm-1/token` on arm-1.
+8. micro-1's `secrets.env`, several values: the generated Digger secrets and the
+   GitHub App's client secret, private key and webhook secret.
+
+The `production` environment also holds 15 identifiers that are not secrets.
+
+### Generated secrets
 
 Every generated secret (webhook secret, bearer token, database passwords, state
 passphrase) is at least 32 random bytes:

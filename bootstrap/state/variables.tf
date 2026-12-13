@@ -48,3 +48,9 @@ variable "github_environment" {
   type        = string
   default     = "production"
 }
+
+variable "alarm_email" {
+  description = "Email address that receives the backup bucket alarms. Laptop only, never in the repository."
+  type        = string
+  sensitive   = true
+}
