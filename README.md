@@ -98,8 +98,9 @@ fork check and no commenter permission check; these guards are ours:
 
 1. **GitHub Environment `production`** holds every secret and requires the owner's
    approval for each job. No repository-level secrets exist.
-2. **Guard step** (`scripts/digger-guard.sh`), first in the job, with no secret in
-   its environment: reads the pull request number from the Digger job spec, asks the
+2. **Guard step** (`scripts/digger-guard.sh`), checked out from the default branch
+   and run before any step that receives a secret, with no secret in its
+   environment: reads the pull request number from the Digger job spec, asks the
    GitHub API for the pull request and fails unless its head repository is this
    repository. Missing fields or API errors also fail.
 3. **OPA access policy** on the Digger backend
@@ -115,6 +116,29 @@ fork check and no commenter permission check; these guards are ours:
 
 The test of these guards with dummy secrets (a fork pull request and an outside
 commenter) has not been run yet; its result will be recorded here.
+
+## Repository security
+
+Built (in this repository, checked on every pull request):
+
+- **`ci.yml`**: gitleaks over the full history, `tofu fmt` and `tofu validate` per
+  directory, shellcheck plus an offline self-test of the fork guard, actionlint,
+  zizmor (GitHub Actions static analysis, pedantic) and checkov (IaC
+  misconfiguration scan). Deliberate checkov exceptions carry an inline reason.
+- **Workflows**: empty or read-only top-level permissions with per-job minimums,
+  `persist-credentials: false` on every checkout, third-party actions pinned to full
+  commit SHAs, downloaded tools pinned by SHA-256, no `pull_request_target`.
+- **Dependabot** (`.github/dependabot.yml`): weekly updates for GitHub Actions,
+  OpenTofu providers in every stack and bootstrap directory, and the Compose images,
+  minor and patch grouped, with a 7-day cooldown.
+- **`CODEOWNERS`** and **`SECURITY.md`** (private vulnerability reporting).
+- **Least-privilege OCI access** (written, not yet applied): the CI service user can
+  read and update the resources of `stacks/oci` and cannot create or delete them;
+  it cannot hold API keys, auth tokens or passwords. The state key holder can only
+  read and write objects in the state bucket and cannot delete old state versions.
+
+GitHub repository settings (branch protection, the `production` environment,
+private vulnerability reporting) are configured outside this repository.
 
 ## Secrets
 

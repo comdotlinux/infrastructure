@@ -12,6 +12,7 @@ resource "oci_core_vcn" "primary" {
 }
 
 resource "oci_core_security_list" "primary" {
+  #checkov:skip=CKV_OCI_19:SSH from anywhere is deliberate (dynamic client IP); key-only login with a smartcard key
   compartment_id = var.tenancy_ocid
   vcn_id         = oci_core_vcn.primary.id
   display_name   = "Default Security List for primary"
@@ -64,6 +65,8 @@ resource "oci_core_subnet" "public" {
 # set at creation time and ignored afterwards.
 
 resource "oci_core_instance" "arm_1" {
+  #checkov:skip=CKV_OCI_4:Mirrors the live instance; enabling needs a stop/start, owner decides after import
+  #checkov:skip=CKV_OCI_5:Mirrors the live instance; disabling legacy IMDS is a live change, owner decides after import
   compartment_id      = var.tenancy_ocid
   availability_domain = var.arm_availability_domain
   display_name        = "arm-1"
@@ -85,6 +88,8 @@ resource "oci_core_instance" "arm_1" {
 }
 
 resource "oci_core_instance" "micro_1" {
+  #checkov:skip=CKV_OCI_4:Mirrors the live instance; enabling needs a stop/start, owner decides after import
+  #checkov:skip=CKV_OCI_5:Mirrors the live instance; disabling legacy IMDS is a live change, owner decides after import
   compartment_id      = var.tenancy_ocid
   availability_domain = var.micro_availability_domain
   display_name        = "micro-1"
