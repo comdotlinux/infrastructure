@@ -42,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dir: [bootstrap/state, bootstrap/micro-1, bootstrap/arm-1, stacks/oci]
+        dir: [bootstrap/state, bootstrap/micro-1, bootstrap/arm-1, stacks/oci, stacks/k3s]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,6 +83,8 @@ jobs:
         run: bootstrap/arm-1/github-env.test.sh
       - name: arm1-ssh self-test
         run: scripts/arm1-ssh.test.sh
+      - name: install-k3s self-test
+        run: stacks/k3s/install-k3s.test.sh
 
   markdown:
     name: Markdown lint

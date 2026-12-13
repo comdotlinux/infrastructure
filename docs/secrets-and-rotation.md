@@ -131,8 +131,9 @@ writes with the new method.
 
 Written, tested with stubs; not yet applied. Seven more entries in the `production`
 environment, for the path from a CI job to arm-1 through the `arm-1-ci` tunnel
-([bootstrap.md](bootstrap.md#bootstraparm-1)). No workflow reads them yet;
-`scripts/arm1-ssh.sh` shows how a step will use them.
+([bootstrap.md](bootstrap.md#bootstraparm-1)). `digger_workflow.yml` reads them in the
+Digger step for `stacks/k3s`, which runs `scripts/arm1-ssh.sh`
+([pipeline.md](pipeline.md#projects)); not yet run.
 
 | Name                        | Kind       | Source                                                   |
 | --------------------------- | ---------- | -------------------------------------------------------- |
@@ -159,8 +160,9 @@ then removes it with `shred -u`. Only the public key stays, in
 **a lost private key means `rotate-key`**.
 
 `bootstrap/arm-1/github-env.sh` follows the rules of `bootstrap/state/github-env.sh`
-(stdin only, owner check). It is a separate script because the `bootstrap/state`
-self-test requires that `push` sets exactly the secrets `digger_workflow.yml` reads.
+(stdin only, owner check). The two self-tests split the workflow's secrets: the
+`bootstrap/state` test requires that its `push` sets exactly the non-`ARM1_*` ones,
+the `bootstrap/arm-1` test that `push` and `rotate-key` set exactly the `ARM1_*` ones.
 
 ```sh
 bootstrap/arm-1/github-env.sh push          # 6 entries, after the host key check

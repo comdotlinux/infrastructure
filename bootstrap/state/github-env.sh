@@ -21,7 +21,8 @@ run="${STATE_RUN_SH:-$(cd "$(dirname "$0")" && pwd)/run.sh}" # the test points t
 
 # <secret name>=<source>. output: a bootstrap/state output; var: a variable from the
 # .vars files; file: a file in $conf. github-env.test.sh checks that these names are
-# exactly the secrets that digger_workflow.yml reads.
+# exactly the secrets that digger_workflow.yml reads, apart from the ARM1_* ones that
+# bootstrap/arm-1/github-env.sh sets.
 table=(
   OCI_DOMAIN_URL=var:TF_VAR_identity_domain_url
   OCI_CLIENT_ID=output:oidc_client_id

@@ -105,7 +105,7 @@ the GitHub App and install the access policy; see
 
 Written, tested with stubs; not yet applied. It makes the one path through which
 GitHub-hosted runners reach arm-1 without an inbound port: SSH now (k3s install and
-upgrades by `stacks/k3s`, planned), the k3s API later.
+upgrades by `stacks/k3s`, written, not yet run), the k3s API later.
 
 - `main.tf` (laptop, through `bootstrap/arm-1/run.sh`): a second tunnel, `arm-1-ci`,
   with two routes, the SSH hostname to `ssh://localhost:22` and the Kubernetes API
@@ -125,8 +125,8 @@ upgrades by `stacks/k3s`, planned), the k3s API later.
 - `github-env.sh` (laptop): creates the CI key pair and sends the CI values to the
   `production` environment; see
   [secrets-and-rotation.md](secrets-and-rotation.md#arm-1-ci-access).
-- `scripts/arm1-ssh.sh`: how a workflow step will open SSH through the tunnel. No
-  workflow uses it yet.
+- `scripts/arm1-ssh.sh`: opens SSH through the tunnel; `stacks/k3s` runs it in the
+  Digger job ([k3s.md](k3s.md)).
 
 `arm-1.vars` exports `TF_VAR_cloudflare_account_id`, `TF_VAR_cloudflare_zone_id`,
 `TF_VAR_team_name` (the Zero Trust team name), `TF_VAR_ssh_hostname`,

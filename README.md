@@ -22,7 +22,8 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | `bootstrap/micro-1`: tunnel, DNS, Digger backend on Docker Compose             | applied; backend receives webhooks through the tunnel                                                                                            |
 | `bootstrap/arm-1`: CI tunnel to arm-1 (SSH, k3s API), Access service token     | written, tested with stubs; not yet applied                                                                                                      |
 | `stacks/oci`: existing VMs, network, quotas, budget                            | imported from the laptop; planned and applied through the pipeline, no changes                                                                   |
-| k3s, CloudNativePG, authentik, Google sign-in (milestone 2)                    | planned                                                                                                                                          |
+| `stacks/k3s`: k3s on arm-1 over the CI tunnel, firewall rules for pods         | written, tested with stubs; not yet run                                                                                                          |
+| CloudNativePG, authentik, Google sign-in (milestone 2)                         | planned                                                                                                                                          |
 
 ## Architecture
 
@@ -36,13 +37,14 @@ flowchart LR
       digger --> pg1[(postgres)]
     end
     subgraph arm[arm-1: A1.Flex, 4 OCPU, 24 GB]
-      k3s[k3s] --> traefik[Traefik]
+      k3s[k3s<br/>stacks/k3s: written, not yet run] --> traefik[Traefik<br/>ClusterIP]
       traefik --> ak[authentik]
       ak --> cnpg[(CloudNativePG<br/>PostgreSQL 19)]
       traefik --> apps[apps behind<br/>authentik outpost]
       cfd2[cloudflared]
       cfd3[cloudflared arm-1-ci<br/>written, not yet applied] --> sshd[sshd :22<br/>CI key, loopback only]
-      cfd3 -.->|later| k3s
+      cfd3 -.->|k3s API, later| k3s
+      sshd -.->|install-k3s.sh| k3s
     end
     os[(Object Storage<br/>state + backups)]
     iam[IAM identity domain<br/>OIDC trust]
@@ -69,6 +71,10 @@ flowchart LR
   GitHub runners will reach its SSH and k3s API through a second tunnel, `arm-1-ci`,
   that Cloudflare Access opens only for one service token
   ([docs/bootstrap.md](docs/bootstrap.md#bootstraparm-1); written, not yet applied).
+  `stacks/k3s` installs and upgrades k3s over that SSH path: a pinned release,
+  checked by SHA-256, Traefik as a ClusterIP service, no ServiceLB, and three
+  firewall rules for the pod network ([docs/k3s.md](docs/k3s.md); written, not yet
+  run).
 - **Ingress** uses Cloudflare tunnels: `cloudflared` connects outbound, so no inbound
   port other than SSH is open on either VM. Every tunnel runs with `--post-quantum`.
 - **State** lives in an Object Storage bucket through its S3-compatible API,
@@ -78,7 +84,7 @@ flowchart LR
 
 ```text
 .github/workflows/ci.yml              lint, validate, gitleaks; no secrets
-.github/workflows/digger_workflow.yml Digger jobs: guard, OCI login, plan/apply
+.github/workflows/digger_workflow.yml Digger jobs: guard, OCI login, cloudflared, plan/apply
 .github/workflows/approval-timeout.yml every 15 min: cancels Digger runs waiting over 60 min
 digger.yml                            Digger projects
 docs/                                 operator details, linked from AGENTS.md
@@ -86,13 +92,13 @@ scripts/approval-timeout.sh           cancels Digger runs waiting over 60 min (+
 scripts/digger-guard.sh               App bot or owner run, owner-only, no forks, PR head only (+ self-test)
 scripts/digger-mask.sh                masks the Digger job token and backend hostname
 scripts/oci-oidc-login.sh             GitHub OIDC token -> OCI session token
-scripts/arm1-ssh.sh                   SSH to arm-1 through tunnel and Access (+ self-test); unused yet
+scripts/arm1-ssh.sh                   SSH to arm-1 through tunnel and Access (+ self-test); used by stacks/k3s
 bootstrap/state/                      laptop: state bucket, S3 key user, OIDC trust, Vault secret store
 bootstrap/state/github-env.sh         laptop: sets and rotates the production environment secrets
 bootstrap/micro-1/                    laptop + VM: tunnel, DNS, Digger backend
 bootstrap/arm-1/                      laptop + VM: CI tunnel, Access service token, CI key on arm-1
 stacks/oci/                           pipeline: VMs, network, quotas, budget (milestone 1)
-stacks/k3s/                           planned: k3s on arm-1
+stacks/k3s/                           pipeline: k3s on arm-1 over SSH (+ install script self-test)
 stacks/platform/                      planned: cert-manager, CloudNativePG, Barman plugin, cloudflared
 stacks/authentik/                     planned: database, backups, authentik
 stacks/identity/                      planned: authentik sources, groups, apps, bindings
@@ -135,7 +141,7 @@ Built (in this repository, checked on every pull request):
 
 - **`ci.yml`**: gitleaks over the full history, `tofu fmt` and `tofu validate` per
   directory, shellcheck plus offline self-tests of the fork guard, the approval
-  timeout and the laptop helpers, actionlint,
+  timeout, the laptop helpers and the k3s install script, actionlint,
   zizmor (GitHub Actions static analysis, pedantic) and checkov (IaC
   misconfiguration scan). Deliberate checkov exceptions carry an inline reason.
 - **Workflows**: empty or read-only top-level permissions with per-job minimums,
@@ -171,8 +177,8 @@ None are in this repository. Every OpenTofu variable or output that carries one 
 
 - **GitHub `production` environment**: the 13 values a Digger job needs before it
   can reach OCI (three real secrets, the rest identifiers kept out of public logs),
-  set by `bootstrap/state/github-env.sh`. Seven more for CI access to arm-1 are planned
-  (`bootstrap/arm-1/github-env.sh`, not yet run).
+  set by `bootstrap/state/github-env.sh`. Seven more for CI access to arm-1, read by
+  the Digger job for `stacks/k3s` (`bootstrap/arm-1/github-env.sh`, not yet run).
 - **Oracle Vault** (`bootstrap/state`, applied, empty): every other secret, in a free
   shared vault with a software-protected key.
 - `micro-1` keeps its own local `secrets.env`.
