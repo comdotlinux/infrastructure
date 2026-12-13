@@ -10,6 +10,7 @@
 #        bootstrap/micro-1/vm-env.sh prepare-app        clear GITHUB_ORG, restart the backend
 #        bootstrap/micro-1/vm-env.sh set-app            App values from the copied setup page
 #        bootstrap/micro-1/vm-env.sh install-policy     access policy for the App's organisation
+#        bootstrap/micro-1/vm-env.sh set-hostname       hostname from micro-1.vars, restart
 #
 # The GitHub App values stay empty until the App exists; see docs/pipeline.md.
 set -euo pipefail
@@ -74,6 +75,12 @@ echo "created secrets.env on $(hostname), mode $(stat -c %a secrets.env)"'
       "sed -n 's/^HTTP_BASIC_AUTH_PASSWORD=//p' \"\$HOME/$remote_dir/secrets.env\"" |
       tr -d '\n' | wl-copy
     echo "web UI password is in the clipboard; user name: admin"
+    ;;
+  set-hostname)
+    # After TF_VAR_digger_hostname changed and bootstrap/micro-1 was applied. The GitHub
+    # App's webhook and callback URLs are changed by hand in the App's settings.
+    printf 'DIGGER_HOSTNAME=%s\n' "$TF_VAR_digger_hostname" | update_vm
+    echo "DIGGER_HOSTNAME set to $TF_VAR_digger_hostname on the VM, backend restarted"
     ;;
   prepare-app)
     # Secrets.env files written before GITHUB_ORG was left empty carry the owner's login.
