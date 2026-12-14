@@ -23,11 +23,15 @@ laptop ssh --ProxyCommand cloudflared access ssh--> Cloudflare Access (email PIN
   application `micro-1 owner SSH`. cloudflared runs in a container, where `localhost`
   is the container, so the route goes to `ssh://host.docker.internal:22`; the
   `extra_hosts: host.docker.internal:host-gateway` line in `compose.yml` makes that
-  name the host's address on the Compose network. sshd sees the login from the Docker
-  bridge address.
+  name the gateway address of Docker's default bridge `docker0` (usually
+  `172.17.0.1`), which is the host. sshd sees the login from the container's address
+  on the Compose network (a `172.x` address).
 - **Access**: each application has one policy, `allow`, that includes only
   `TF_VAR_owner_email`. Sessions last 24 hours. The owner logs in with the email
-  one-time PIN. Each route also sets `origin_request.access.required` with the
+  one-time PIN: `allowed_idps` holds only the One-time PIN provider
+  (`TF_VAR_otp_idp_id`) and `auto_redirect_to_identity` skips the choice of login
+  method, so no other identity provider of the account can sign in to these
+  applications. Each route also sets `origin_request.access.required` with the
   application's `aud`, so cloudflared on the VM refuses a connection without a valid
   token for that application even if the application is removed or loosened (as for
   CI, [bootstrap.md](bootstrap.md#bootstraparm-1)).
@@ -57,11 +61,18 @@ the tunnel.
    "One-time PIN" is not listed, select "Add new identity provider" > "One-time
    PIN". Cloudflare: "OTP is no longer added automatically". No API token change is
    needed for this.
+   Then note its id, for `TF_VAR_otp_idp_id`. With the API: a token with Account,
+   Access: Organizations, Identity Providers, and Groups, Read (a separate, short-lived
+   token is enough; the bootstrap token does not need it), then
+   `curl -fsS -H "Authorization: Bearer $token" https://api.cloudflare.com/client/v4/accounts/<account id>/access/identity_providers | jq -r '.result[] | select(.type == "onetimepin") | .id'`.
+   In the dashboard the provider's edit page may show the id in its URL; not checked.
 2. **Variables** (outside the repository):
-   - `arm-1.vars`: `export TF_VAR_owner_ssh_hostname=<ssh hostname for arm-1>` and
-     `export TF_VAR_owner_email=<owner email>`.
-   - `micro-1.vars`: `export TF_VAR_ssh_hostname=<ssh hostname for micro-1>`,
+   - `arm-1.vars`: `export TF_VAR_owner_ssh_hostname=<ssh hostname for arm-1>`,
      `export TF_VAR_owner_email=<owner email>` and
+     `export TF_VAR_otp_idp_id=<One-time PIN provider id>`.
+   - `micro-1.vars`: `export TF_VAR_ssh_hostname=<ssh hostname for micro-1>`,
+     `export TF_VAR_owner_email=<owner email>`,
+     `export TF_VAR_otp_idp_id=<One-time PIN provider id>` and
      `export TF_VAR_team_name=<Zero Trust team name>` (the same as in `arm-1.vars`).
    Both hostnames in the zone of `TF_VAR_cloudflare_zone_id`.
 3. **Cloudflare API token** (`cloudflare-token`): `bootstrap/micro-1` now also needs
@@ -93,11 +104,11 @@ the tunnel.
 
    ```sh
    ssh arm-1-access 'hostname; echo "$SSH_CONNECTION"'   # from 127.0.0.1
-   ssh micro-1-access 'hostname; echo "$SSH_CONNECTION"' # from a 172.x bridge address
+   ssh micro-1-access 'hostname; echo "$SSH_CONNECTION"' # from a 172.x Compose address
    ```
 
    If micro-1 refuses: `sudo sshd -T | grep -iE '^(listenaddress|allowusers)'` on
-   micro-1 over port 22; sshd must listen on the bridge gateway address (default:
+   micro-1 over port 22; sshd must listen on the `docker0` gateway address (default:
    all addresses) and allow the user from any source.
 9. **Switch the scripts**: in `arm-1.vars` set `ARM1_SSH=<user>@arm-1-access`, in
    `micro-1.vars` `MICRO1_SSH=<user>@micro-1-access`. Check with `just arm1-status`
@@ -119,7 +130,9 @@ just break-glass-close   # remove it again
 
 `scripts/break-glass-ssh.sh` finds the security list by its name from
 `stacks/oci/main.tf`, reads the address from `https://1.1.1.1/cdn-cgi/trace` over IPv4,
-prints the exact rule it adds or removes and the rule counts, and asks before it
+refuses while Cloudflare WARP is on (the trace must say `warp=off`; through WARP the
+address would be Cloudflare's) and bypasses any proxy (`--noproxy '*'`), prints the
+exact rule it adds or removes and the rule counts, and asks before it
 writes (`--yes` skips the question). It adds one rule, TCP 22 from `<ip>/32`, with the
 description `break-glass-ssh (scripts/break-glass-ssh.sh)`, and `close` removes only
 rules with that description; the rules of `stacks/oci` have none. It writes the whole
@@ -135,7 +148,18 @@ rules inline, so OpenTofu sees a break-glass rule as drift. The next plan of
 public pull request comment and would show the address. So: run
 `just break-glass-close` before opening any pull request that changes `stacks/oci`.
 Digger plans `stacks/oci` only when a pull request changes it; there is no scheduled
-drift check. Alternatives not taken: `ignore_changes` on the rules would also hide
+drift check.
+
+A second net in the pipeline: for the `oci` project, the Digger job runs
+`scripts/break-glass-guard.sh` after the OCI login and before Digger. It reads the
+security list (one signed GET to the OCI API with the job's session; the runner has no
+OCI CLI; the CI user's `read virtual-network-family` covers it) and fails the job if
+any ingress rule carries the break-glass description, before any plan is made. Its
+output names only that description and a count, never an address or OCID. The
+workflow takes the script from the default branch, so the guard works only once it is
+merged to `main`; until then an `oci` job fails with "not on the default branch". Tested
+with stubs only (`scripts/break-glass-guard.test.sh`, request signature checked with
+openssl); not yet run against Oracle. Alternatives not taken: `ignore_changes` on the rules would also hide
 the closing of port 22 and every later rule change from review; a separate network
 security group would need VNIC changes and create rights that the CI user does not
 have.

@@ -65,6 +65,12 @@ variable "ssh_hostname" {
   sensitive   = true
 }
 
+variable "otp_idp_id" {
+  description = "Id of the account's One-time PIN identity provider: the owner's SSH application allows only this login method (docs/ssh-access.md)."
+  type        = string
+  sensitive   = true
+}
+
 variable "owner_email" {
   description = "The only email address the owner's Access policy lets in (one-time PIN login)."
   type        = string
@@ -185,6 +191,10 @@ resource "cloudflare_zero_trust_access_application" "owner_ssh" {
     id         = cloudflare_zero_trust_access_policy.owner_ssh.id
     precedence = 1
   }]
+
+  # One-time PIN only, straight to its email prompt.
+  allowed_idps              = [var.otp_idp_id]
+  auto_redirect_to_identity = true
 
   app_launcher_visible = false
   session_duration     = "24h"

@@ -20,7 +20,8 @@ esac
 EOF
 cat >"$tmp/bin/curl" <<'EOF'
 #!/usr/bin/env bash
-printf 'fl=1\nip=%s\nts=1\n' "$FAKE_IP"
+printf '%s\n' "$@" >"$LOG/curl.args"
+printf 'fl=1\nip=%s\nts=1\nwarp=%s\n' "$FAKE_IP" "${FAKE_WARP-off}"
 EOF
 chmod +x "$tmp/bin/"*
 
@@ -75,6 +76,8 @@ rules "r[1]['icmpOptions'] == {'code': 4, 'type': 3} and r[2]['icmpOptions'] == 
 { grep -qxF -- --if-match "$LOG/update" && grep -qxF etag-1 "$LOG/update"; } || fail "no --if-match etag-1"
 grep -qxF -- --force "$LOG/update" || fail "no --force"
 grep -q '^add: ' "$tmp/out.$n" || fail "change not shown"
+{ grep -qxF -- --noproxy "$LOG/curl.args" && grep -qxF -- '*' "$LOG/curl.args"; } || fail "curl without --noproxy '*'"
+grep -qxF -- -4 "$LOG/curl.args" || fail "curl without -4"
 
 check 1 "open, answer no" 'n' open
 not_updated
@@ -98,6 +101,12 @@ not_updated
 FAKE_IP=2001:db8::1 check 1 "open refuses a non-IPv4 address" '' open --yes
 not_updated
 FAKE_IP='' check 1 "open refuses an empty address" '' open --yes
+not_updated
+FAKE_WARP=on check 1 "open refuses while WARP is on" '' open --yes
+not_updated
+FAKE_WARP=plus check 1 "open refuses while WARP+ is on" '' open --yes
+not_updated
+FAKE_WARP='' check 1 "open refuses when WARP is not reported" '' open --yes
 not_updated
 FAKE_LIST='["a","b"]' check 1 "refuses two security lists" '' open --yes
 not_updated

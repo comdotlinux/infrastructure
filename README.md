@@ -126,6 +126,7 @@ scripts/oci-oidc-login.sh             GitHub OIDC token -> OCI session token
 scripts/arm1-ssh.sh                   SSH to arm-1 through tunnel and Access (+ self-test); used by stacks/k3s
 scripts/ssh-config.sh                 prints the owner's ssh_config Host blocks for both VMs (+ self-test)
 scripts/break-glass-ssh.sh            break-glass: port 22 for the laptop's IP, open and close (+ self-test)
+scripts/break-glass-guard.sh          Digger job, oci project: refuses while a break-glass rule exists (+ self-test)
 scripts/arm1-kube.sh                  k3s API through tunnel and Access for a Digger job (+ self-test); used by stacks/platform
 bootstrap/state/                      laptop: state bucket, S3 key user, OIDC trust, Vault secret store, authentik backup bucket and alarms
 bootstrap/state/github-env.sh         laptop: sets and rotates the production environment secrets

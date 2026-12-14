@@ -120,6 +120,21 @@ jobs:
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_REGION: ${{ secrets.OCI_REGION }}
 
+      # Only for the oci project: refuses while a break-glass SSH rule is on the
+      # security list, whose plan would show its address in the public comment
+      # (scripts/break-glass-guard.sh from the default branch; docs/ssh-access.md).
+      - name: No break-glass rule on the security list (stacks/oci)
+        if: fromJSON(inputs.spec).job.projectName == 'oci'
+        run: |
+          if [[ ! -f .trusted/scripts/break-glass-guard.sh ]]; then
+            echo "::error::scripts/break-glass-guard.sh is not on the default branch"
+            exit 1
+          fi
+          .trusted/scripts/break-glass-guard.sh
+        env:
+          OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
+          OCI_REGION: ${{ secrets.OCI_REGION }}
+
       # stacks/k3s, stacks/platform and stacks/authentik reach arm-1 through the arm-1-ci tunnel:
       # cloudflared, pinned by SHA-256, and scripts/arm1-ssh.sh from the default branch,
       # on PATH.

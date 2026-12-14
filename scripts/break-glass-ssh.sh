@@ -60,9 +60,12 @@ print(ids[0])') || die "security list not found"
 
 ip=''
 if [[ $mode == open ]]; then
-  # Cloudflare's trace endpoint over IPv4: the address Oracle sees when this laptop connects.
-  ip=$(curl -4 -fsS --max-time 10 https://1.1.1.1/cdn-cgi/trace | sed -n 's/^ip=//p') ||
+  # Cloudflare's trace endpoint over IPv4, past any proxy: the address Oracle sees when
+  # this laptop connects. Through WARP it would be a Cloudflare address, not this line's.
+  trace=$(curl -4 -fsS --noproxy '*' --max-time 10 https://1.1.1.1/cdn-cgi/trace) ||
     die "cannot find this laptop's public IPv4 address"
+  grep -qx 'warp=off' <<<"$trace" || die "WARP is on (or not reported): turn it off, then run this again"
+  ip=$(sed -n 's/^ip=//p' <<<"$trace")
 fi
 
 current=$("$oci" network security-list get --region "$TF_VAR_region" --security-list-id "$id" </dev/null) ||
