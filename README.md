@@ -102,6 +102,8 @@ flowchart LR
 .github/workflows/digger_workflow.yml Digger jobs: guard, approval watcher, OCI login, cloudflared, plan/apply
 .github/workflows/approval-timeout.yml every 15 min: cancels Digger runs waiting over 60 min (second net)
 digger.yml                            Digger projects
+mise.toml, mise.lock                  pinned tools (just, OpenTofu, linters) with checksums
+justfile                              every command as a recipe: `just --list` (docs/tooling.md)
 docs/                                 operator details, linked from AGENTS.md
 scripts/approval-timeout.sh           cancels Digger runs waiting over 60 min (+ self-test)
 scripts/approval-watcher.sh           cancels its own run if the approval waits 60 min (+ self-test)

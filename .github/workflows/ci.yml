@@ -92,6 +92,22 @@ jobs:
       - name: apparmor-profile self-test
         run: stacks/k3s/apparmor-profile.test.sh
 
+  justfile:
+    name: justfile and mise tools
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs the pinned mise and runs `mise install --locked` (added because mise.lock
+      # exists): every tool comes from the URL and checksum in mise.lock.
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.12.6
+          cache: false
+      - name: just test (every self-test, the justfile test among them)
+        run: just test
+
   markdown:
     name: Markdown lint
     runs-on: ubuntu-24.04

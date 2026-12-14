@@ -75,5 +75,6 @@ The project must never cost money.
 - [Secrets and rotation](docs/secrets-and-rotation.md): pipeline secrets, `github-env.sh`.
 - [Repository hardening](docs/repository-hardening.md): GitHub settings and known gaps.
 - [k3s](docs/k3s.md): `stacks/k3s`, k3s config, arm-1 firewall rules, kubeconfig, upgrades.
+- [Tooling](docs/tooling.md): `mise.toml`, `justfile`, `just --list`; which recipes are laptop-only.
 - [Platform](docs/platform.md): `stacks/platform`, operators, versions, `arm1-kube.sh` API access.
 - [authentik](docs/authentik.md): `stacks/authentik`, backups, access runbook (authentik, PostgreSQL), secrets inventory.

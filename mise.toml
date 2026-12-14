@@ -1,0 +1,16 @@
+# Tools for the justfile, pinned to exact versions. mise.lock holds the download URLs
+# and checksums; install with `mise install --locked` (docs/tooling.md).
+# Versions match the pins in .github/workflows/ci.yml where CI pins the same tool.
+[tools]
+just = "1.59.0"
+opentofu = "1.13.10"                  # ci.yml: setup-opentofu tofu_version
+gitleaks = "8.30.1"                   # ci.yml: gitleaks VERSION
+actionlint = "1.7.12"                 # ci.yml: actionlint VERSION
+zizmor = "1.33.1"                     # ci.yml: zizmor-action version
+shellcheck = "0.11.0"                 # ci.yml uses the runner's shellcheck
+node = "24.24.0"                      # for npm:markdownlint-cli2
+"npm:markdownlint-cli2" = "0.24.2"    # the version markdownlint-cli2-action v25.1.0 bundles
+uv = "0.13.1"                         # uvx runs checkov 3.4.14, as ci.yml's pipx does
+
+[settings]
+lockfile = true
