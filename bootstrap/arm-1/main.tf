@@ -2,8 +2,8 @@
 # runners reach arm-1 (SSH now, the k3s API later), the DNS records for it, and the
 # Cloudflare Access application that lets only one service token through. No inbound
 # port on arm-1 is opened; cloudflared connects outbound. The same tunnel carries the
-# owner's own SSH on a separate hostname behind a separate Access application (email
-# one-time PIN, owner only). In authentik.tf: the public tunnel of authentik, which
+# owner's own SSH on a separate hostname behind a separate Access application (passkeys
+# or email one-time PIN, owner only). In authentik.tf: the public tunnel of authentik, which
 # cloudflared inside the cluster runs.
 #
 # Credentials: CLOUDFLARE_API_TOKEN in the environment (Account: Cloudflare Tunnel
@@ -75,10 +75,15 @@ variable "owner_ssh_hostname" {
   sensitive   = true
 }
 
-variable "otp_idp_id" {
-  description = "Id of the account's One-time PIN identity provider: the owner's SSH application allows only this login method (docs/ssh-access.md)."
-  type        = string
+variable "owner_idp_ids" {
+  description = "Access identity provider ids allowed for owner SSH: passkeys first, one-time PIN as fallback; never a third-party IdP (Google, Apple, OIDC) (docs/ssh-access.md)."
+  type        = list(string)
   sensitive   = true
+
+  validation {
+    condition     = length(var.owner_idp_ids) >= 1 && alltrue([for id in var.owner_idp_ids : can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", id))])
+    error_message = "owner_idp_ids needs at least one id, each a UUID."
+  }
 }
 
 variable "owner_email" {
@@ -255,9 +260,10 @@ resource "cloudflare_zero_trust_access_application" "owner_ssh" {
     precedence = 1
   }]
 
-  # One-time PIN only, straight to its email prompt.
-  allowed_idps              = [var.otp_idp_id]
-  auto_redirect_to_identity = true
+  # Passkeys and one-time PIN. Auto redirect needs exactly one IdP; with two, Cloudflare
+  # shows a chooser page.
+  allowed_idps              = var.owner_idp_ids
+  auto_redirect_to_identity = length(var.owner_idp_ids) == 1
 
   app_launcher_visible = false
   session_duration     = "24h"

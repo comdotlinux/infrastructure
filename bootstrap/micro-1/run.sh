@@ -5,7 +5,7 @@
 #   $INFRA_CONFIG_DIR/micro-1.vars       exports TF_VAR_cloudflare_account_id,
 #                                        TF_VAR_cloudflare_zone_id, TF_VAR_digger_hostname,
 #                                        TF_VAR_ssh_hostname, TF_VAR_owner_email,
-#                                        TF_VAR_team_name, TF_VAR_otp_idp_id
+#                                        TF_VAR_team_name, TF_VAR_owner_idp_ids
 #   $INFRA_CONFIG_DIR/cloudflare-token   API token (Account: Cloudflare Tunnel Edit,
 #                                        Access: Apps and Policies Edit; Zone: DNS
 #                                        Edit), mode 600
