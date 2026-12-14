@@ -4,7 +4,8 @@ Milestone 2, step 6. **Status: in progress, nothing of it has run.** Built here 
 tested with stubs only: the laptop part (the demo hostname in `bootstrap/arm-1` and
 `vm-env.sh identity-secrets`). Built, passes `tofu validate`, not yet planned or
 applied: [`stacks/identity`](#stacksidentity) (the Google source, the footer link, the
-OAuth2 provider, the application, the group and binding, the demo Deployment).
+OAuth2 provider, the application, the group and binding, the demo Deployment, the
+buttons-only login page and `akadmin`'s `admin-login` flow).
 
 ## What step 6 builds
 
@@ -16,6 +17,10 @@ OAuth2 provider, the application, the group and binding, the demo Deployment).
   password and TOTP and never signs in with Google.
 - GitHub and Apple sources (slugs `github`, `apple`) under the same rules, added
   later: see [GitHub and Apple sources](#github-and-apple-sources).
+- The login page shows only the Apple, GitHub and Google buttons, large and labelled;
+  no username or password form. `akadmin` signs in with password and TOTP on its own
+  flow, `/if/flow/admin-login/`: see
+  [Buttons-only login page and admin login](#buttons-only-login-page-and-admin-login).
 - A footer link on every flow page, "Post-quantum check: connection key exchange", to
   `/cdn-cgi/trace` ([authentik.md](authentik.md#post-quantum)), shown as a ribbon
   across the top-right corner by the default brand's custom CSS
@@ -121,12 +126,19 @@ As `akadmin` in the admin interface (password and TOTP).
    | `authentik_rbac.edit_system_settings`                        | the footer link                                      |
    | `authentik_brands.view_brand`                                | the default brand look-up and import                 |
    | `authentik_brands.change_brand`                              | the brand's custom CSS (the corner ribbon)           |
+   | `authentik_flows.add_flow`                                   | the `admin-login` flow                               |
+   | `authentik_flows.change_flow`                                | the `admin-login` flow                               |
+   | `authentik_flows.delete_flow`                                | the `admin-login` flow (rollback)                    |
+   | `authentik_flows.add_flowstagebinding`                       | the three bindings of `admin-login`                  |
+   | `authentik_flows.change_flowstagebinding`                    | the three bindings of `admin-login`                  |
+   | `authentik_flows.delete_flowstagebinding`                    | the three bindings of `admin-login` (rollback)       |
+   | `authentik_flows.view_flowstagebinding`                      | the three bindings of `admin-login`                  |
+   | `authentik_stages_identification.add_identificationstage`    | `admin-login-identification`                         |
+   | `authentik_stages_identification.delete_identificationstage` | `admin-login-identification` (rollback)              |
 
    These permissions are global and are not a least-privilege set: see
    [Trust level of the `ci-identity` token](#trust-level-of-the-ci-identity-token).
-   Not granted: `delete_identificationstage` (a destroy of the imported stage fails
-   instead of deleting authentik's default login stage), any `add_flow`, `change_flow`
-   or stage `add_` permission (no MFA flow: Google 2-Step is trusted),
+   Not granted: any stage `add_` permission other than the identification stage's,
    `authentik_crypto.view_certificatekeypair_key` and
    `view_certificatekeypair_certificate` (`stacks/identity` must look the key up
    with `fetch_key = false` and `fetch_certificate = false`), any user, role or token
@@ -142,6 +154,14 @@ As `akadmin` in the admin interface (password and TOTP).
    created before, add both before that plan. `change_brand` reaches every brand
    attribute: title, logo, flows and the custom CSS of every brand. Not granted:
    `delete_brand`.
+
+   The nine `authentik_flows` and `authentik_stages_identification` rows from
+   `add_flow` down were added with the buttons-only login page
+   ([Buttons-only login page and admin login](#buttons-only-login-page-and-admin-login)).
+   If the role was created before, add them before that plan: a missing `add_` or
+   `change_` permission does not fail the plan, only the apply. With
+   `delete_identificationstage` granted, only `prevent_destroy` keeps a destroy plan
+   away from authentik's default login stage.
 
    `authentik_rbac.edit_system_settings` covers every system setting of authentik
    (`authentik/admin/api/settings.py`), not only the footer links: also `base_url`,
@@ -176,6 +196,17 @@ and this document does not claim it is:
 - Global `change_brand` can repoint the authentication or recovery flow of every
   brand, or set custom CSS that defaces the login page or turns it into a phishing
   page. Safe mode (recovery) sessions get no brand CSS.
+- Global `change_flow`, `delete_flow` and the `*_flowstagebinding` permissions reach
+  every flow, not only `admin-login`: a holder can unbind the MFA validation from
+  `admin-login` or from any other flow, or rebind stages, and so drop `akadmin`'s
+  second factor. Global `change_identificationstage` and
+  `delete_identificationstage` can put the password field back on the login page or
+  delete any identification stage.
+- Global `add_flow`, `add_flowstagebinding` and `add_identificationstage` let a holder
+  build a flow from an identification stage without a password plus the login stage,
+  and sign in as any user, `akadmin` included, with no password and no MFA. These
+  grants should move to object permissions in the tightening step soon after the
+  apply.
 
 The token sits in Secret `authentik/authentik-ci-token`. Every Digger job that holds
 the cluster-admin kubeconfig can read it. That kubeconfig already reaches authentik's
@@ -187,7 +218,10 @@ trust level is the same. Keep the 365-day expiry.
 Once `stacks/identity` has created its objects, replace the global `add_*`, `change_*`
 and `delete_*` permissions of `identity-iac` with object permissions on exactly the
 created objects: the `google`, `github` and `apple` sources, the `oidc-demo` provider and application, the
-group `oidc-demo-users`, the policy binding, and the default identification stage.
+group `oidc-demo-users`, the policy binding, the default identification stage, and the
+`admin-login` flow, its identification stage and its three bindings. Do the global
+`add_flow`, `add_flowstagebinding` and `add_identificationstage` first: they allow a
+password-less, MFA-less sign-in as any user (see the trust level above).
 Keep only the global `view_*` permissions that the plan needs. A follow-up after the
 first apply of `stacks/identity`. Not yet done.
 
@@ -289,11 +323,20 @@ Not yet seen either way.
   [GitHub and Apple sources](#github-and-apple-sources).
 - `authentik_stage_identification.default`: **imported**, authentik's
   `default-authentication-identification`, with the Google, GitHub and Apple sources
-  in `sources`. Every other attribute is written as the live value (the blueprint sets
-  `user_fields` only; the rest are model defaults of 2026.11.0). The blueprint
-  "Default - Authentication flow" sets `user_fields` alone, so a blueprint re-apply
-  keeps `sources`; check the login page after an authentik upgrade.
-  `prevent_destroy` is on, and the role has no delete permission.
+  in `sources`, `user_fields = []`, `show_source_labels = true` and
+  `pretend_user_exists = false`: the login page shows the three buttons only (see
+  [Buttons-only login page and admin login](#buttons-only-login-page-and-admin-login)).
+  Every other attribute is written as the live value (the model defaults of
+  2026.11.0). The blueprint "Default - Authentication flow" sets `user_fields` alone:
+  a blueprint re-apply keeps `sources` but puts the username field back; check the
+  login page after an authentik upgrade, and run a plan, which shows the drift.
+  `prevent_destroy` is on. The stack changes it only after the `admin-login` flow
+  and its bindings exist (`depends_on`).
+- `authentik_flow.admin_login` (slug `admin-login`), `authentik_stage_identification.admin_login`
+  (`admin-login-identification`) and three `authentik_flow_stage_binding`s:
+  `akadmin`'s password and TOTP login. `prevent_destroy` on the flow. The password,
+  MFA validation and login stages are authentik's defaults, read with
+  `authentik_stage` data sources and not changed.
 - `authentik_system_settings.this`: **imported**, see
   [System settings](#system-settings).
 - `authentik_brand.default`: **imported**, authentik's default brand
@@ -415,6 +458,9 @@ With the rest already applied, the pull request that adds the ribbon plans 0 to 
 
 The pull request that adds GitHub and Apple plans 2 to add, 1 to change, 0 to
 destroy: see [GitHub and Apple sources](#github-and-apple-sources).
+
+The pull request that hides the login form plans 5 to add, 2 to change, 0 to
+destroy: see [Plan of the login page](#plan-of-the-login-page).
 
 Any other changed attribute on the imports means the live value differs from
 authentik's default: a stop. Set the attribute to the live value, or decide to change
@@ -594,6 +640,161 @@ Any other change, any "destroy" or "must be replaced" is a stop. The role
    With "Hide my email", Apple sends a relay address; matching uses the `sub`, so it
    does not matter.
 
+## Buttons-only login page and admin login
+
+**Status: built, `tofu validate` only; nothing of it has run.** Apply it after the
+GitHub and Apple sources.
+
+The login page (`default-authentication-flow`) shows only the Apple, GitHub and
+Google buttons, full width, one per row, with their names. No username or password
+form. `akadmin` signs in on its own flow, `https://auth.example.org/if/flow/admin-login/`:
+username and password on one page, then TOTP. Unauthenticated visits to `/` or
+`/if/admin/` go to the buttons-only page, so `akadmin` needs the bookmark.
+
+### Owner runbook
+
+1. Add the nine new permissions to the role `identity-iac`
+   ([the table above](#authentik-role-service-account-and-api-token), `add_flow` down
+   to `delete_identificationstage`), as `akadmin`, before the plan. The plan needs
+   none of them; without them the apply fails with HTTP 403.
+2. Pull request through Digger: check the plan against the
+   [expected plan](#plan-of-the-login-page), approve the `production` run.
+3. Before closing the current authentik session: open
+   `https://auth.example.org/if/flow/admin-login/` (the real hostname) in a private
+   window and sign in as `akadmin` with password and TOTP. It must ask for the TOTP
+   code and end in the user or admin interface. Then open `https://auth.example.org/`
+   in another private window: three labelled buttons, no form, no "Forgot username or
+   password?" link.
+4. Bookmark `/if/flow/admin-login/` and put it next to the `akadmin` entry in the
+   password manager.
+
+If step 3 fails, keep the open session and [roll back](#rollback-of-the-login-page).
+
+### Lockout recovery
+
+If no `akadmin` session is left and `admin-login` does not work, use authentik's
+recovery key as in [authentik.md](authentik.md#authentik-login-and-recovery):
+
+```sh
+ssh "$ARM1_SSH" sudo k3s kubectl -n authentik exec deployment/authentik-worker -c worker -- \
+  ak create_recovery_key 10 akadmin
+```
+
+Arguments: minutes of validity, then the user name
+(`authentik/recovery/management/commands/create_recovery_key.py`, 2026.11.0, lines
+28-36). Deployment `authentik-worker`, container `worker` (Helm release `authentik`
+of `stacks/authentik`). It prints `/recovery/use-token/<key>/`; open it under the
+authentik hostname. The link signs in as `akadmin` without password or TOTP: it is a
+secret until it expires. A revert pull request needs no authentik login either: the
+pipeline uses the `ci-identity` token.
+
+### Rollback of the login page
+
+Revert the pull request. The revert removes the `admin-login` resources from the code,
+so `prevent_destroy` no longer applies to them: the plan destroys the flow, its stage
+and its three bindings (the `delete_` permissions above), and changes the default
+identification stage back to `user_fields = ["email", "username"]`,
+`pretend_user_exists = true`, `show_source_labels = false`, and the brand CSS back
+to the ribbon alone. `akadmin` then signs in on the default login page again.
+
+### How it works (authentik 2026.11.0 source)
+
+- With `user_fields = []` the identification stage renders no input: the form holds
+  only the text "Select one of the options below to continue."
+  (`web/src/flow/stages/identification/IdentificationStage.ts`, lines 351-352), and
+  no password field: `password_fields` is `bool(password_stage)`
+  (`authentik/stages/identification/stage.py`, line 367), and the default stage has
+  none. The default flow asks for the password in its own stage (blueprint
+  `blueprints/default/flow-default-authentication-flow.yaml`, binding order 20), which
+  no one reaches without a username.
+- "Forgot username or password?" and "Need an account? Sign up." show only when the
+  stage has a recovery or enrollment flow (`stage.py` lines 408-419;
+  `IdentificationStage.ts` lines 511 and 515). Neither is set.
+- The API accepts `user_fields = []` only with at least one source
+  (`authentik/stages/identification/api.py`, lines 15-22).
+- `pretend_user_exists = false`: with no user fields the user query is empty and
+  finds nobody (`stage.py` lines 299-301). With `pretend_user_exists` on and no
+  password stage the stage would still pass (lines 215-216) with an unsaved
+  `User(username=<posted>)`. The order-20 password stage of the default flow would
+  then authenticate by that username (`authentik/stages/password/stage.py`, lines
+  116-119), so the hidden password login would still work fully through the API.
+  Turned off, every posted username fails at the identification stage and that path
+  is closed. The same flag on the `admin-login` stage is inert while `password_stage`
+  is set; false is the safe value if the password stage is ever removed.
+- `show_source_labels = true` adds the source name next to its icon in each button
+  (`IdentificationStage.ts`, line 420; `stage.py` line 384). Buttons are sorted by
+  name (`stage.py` line 431): Apple, GitHub, Google.
+- The buttons are `button.source-button` in `fieldset[name="login-sources"]`
+  (`IdentificationStage.ts`, lines 406-458), styled in a flex row that wraps
+  (`web/src/flow/stages/identification/styles.css`, lines 1-47). The brand CSS
+  (`stacks/identity/brand.css`, end of file) turns the fieldset into a column and
+  gives each button the full width, 3rem height, a border and the large font size. Brand
+  CSS is adopted into every authentik element's shadow root after its own styles
+  (`web/src/elements/Base.ts`, lines 136-140 and 281-283;
+  `web/src/common/theme.ts`, lines 253-262), so it reaches the stage's shadow root and
+  wins at equal specificity. The selectors name only `login-sources`, which flow pages
+  render; the corner ribbon rules are unchanged. No `<`, `>` or `&`.
+- `admin-login` mirrors the default flow's bindings: identification at order 10, MFA
+  validation at 30, login at 100 (blueprint lines 46-69). The password stage
+  `default-authentication-password` is embedded in the identification stage
+  (`password_stage`) instead of the binding at order 20: one page with username and
+  password, checked with the same backends (`stage.py` lines 236-267). There is no
+  password lockout: it needs an Enterprise license and `failed_attempts_before_lockout`
+  above 0, and the default is 0 (`authentik/stages/password/models.py`, line 64;
+  `authentik/enterprise/stages/password/lockout.py`, line 19). The embedded password
+  also skips `failed_attempts_before_cancel`, because
+  `IdentificationStageView.challenge_invalid` checks only `lockout_reached`. The
+  brute-force controls are the password strength and the TOTP throttle
+  (`ThrottlingMixin`). An unknown username fails like a wrong password: with a password stage
+  set, `pretend_user_exists` does not apply (line 215). The two expression policies of
+  the default flow are left out: one skips the password stage after a passkey, the
+  other skips MFA after a passwordless WebAuthn login; `admin-login` has neither.
+- `authentication = "require_unauthenticated"`: a signed-in user cannot run it.
+- The MFA validation stage `default-authentication-mfa-validation` has the model
+  default `not_configured_action = skip`
+  (`authentik/stages/authenticator_validate/models.py`, lines 49-51): a user without
+  an MFA device passes without a second factor. `akadmin` has one TOTP device
+  (`check` in [authentik.md](authentik.md)); do not delete it.
+- The login stage falls back to the inbuilt backend when the password stage did not
+  record one (`authentik/stages/user_login/stage.py`, lines 174-175), which is
+  `akadmin`'s backend.
+
+The permissions were read from the provider's API calls (v2026.11.0,
+`pkg/provider/resource_flow.go`, `resource_flow_stage_binding.go`,
+`resource_stage_identification.go`, `data_source_stage.go`) and authentik's app
+labels (`authentik/flows/apps.py`, `authentik/stages/identification/apps.py`).
+The three new stage look-ups call `/stages/all/?name=...`, which the existing global
+`authentik_flows.view_stage` covers (`authentik/rbac/filters.py`, lines 90-97): no
+view permission on the password, MFA validation or login stage models is needed.
+Related stages in a request body are not permission-checked by the API.
+
+### Plan of the login page
+
+With everything before it applied: 5 to add, 2 to change, 0 to destroy:
+
+- add: `authentik_flow.admin_login`, `authentik_stage_identification.admin_login`,
+  `authentik_flow_stage_binding.admin_login_identification`, `.admin_login_mfa` and
+  `.admin_login_login`;
+- change in place: `authentik_stage_identification.default` (`user_fields` from
+  `email`, `username` to none, `pretend_user_exists` to false, `show_source_labels`
+  to true) and `authentik_brand.default` (`branding_custom_css` only).
+
+The plan shows the flow slug `admin-login` and stage IDs, no hostname. If nothing of
+`stacks/identity` has run yet, the first plan is 18 to add, 3 to import, 3 to
+change, 0 to destroy. Any other change, any "destroy" or "must be replaced" is a
+stop.
+
+### Verification of the login page
+
+1. `admin-login` as in step 3 of the runbook: password, then TOTP, then signed in. A
+   wrong password and an unknown username show the same error.
+2. The default login page: three full-width buttons Apple, GitHub, Google with their
+   names, one per row; no username field, no password field, no links under the
+   card; the corner ribbon as before.
+3. The `admin-login` page shows the ribbon.
+4. GitHub, Apple and Google sign-in for the linked non-admin user work as before.
+5. The admin and user interfaces look unchanged.
+
 ## Public plan comments
 
 - Secret marking hides values in the plan, but not in error text. If an identity
@@ -614,4 +815,7 @@ Google console steps, and every plan and apply of `stacks/identity` (only
 `tofu validate`; the ribbon CSS only in a headless Chromium mock-up of the flow
 page's footer, shadow root and filter, not on authentik itself): the import of the stage by a data-source ID, the provider's
 behaviour read from its 2026.11.0 source, API calls from GitHub runners through
-Cloudflare, and the demo pod as user 65532.
+Cloudflare, and the demo pod as user 65532. The buttons-only login page and
+`admin-login`: the stage behaviour, the permission list and the button CSS are read
+from source only; neither a browser render on authentik nor an `akadmin` login
+through `admin-login` has happened.
