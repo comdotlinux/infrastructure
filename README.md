@@ -30,7 +30,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | `stacks/authentik`: PostgreSQL 18, backups, authentik, public tunnel           | applied (2026-12-14): database healthy, two backups completed, first login done; tunnel on (#32), outside checks passed                          |
 | SSH via Cloudflare Access for the owner, both VMs; break-glass recipes         | in use since 2026-12-14; public port 22 closed (applied 2026-12-14, filtered from outside) ([docs/ssh-access.md](docs/ssh-access.md))            |
 | Restore test of the authentik database                                         | run from the laptop (2026-12-14): latest backup restored into a test cluster, `check` PASS, test cluster removed                                 |
-| Google sign-in, applications (milestone 2, step 6)                             | planned                                                                                                                                          |
+| Google sign-in, applications (milestone 2, step 6)                             | in progress: laptop part built, tested with stubs only, not run; `stacks/identity` planned ([docs/identity.md](docs/identity.md))                |
 
 ## Architecture
 
@@ -49,6 +49,7 @@ flowchart LR
       cfd2[cloudflared authentik<br/>applied, post-quantum<br/>to Cloudflare's edge] --> ak[authentik<br/>stacks/authentik: applied]
       ak --> cnpg[(CloudNativePG<br/>PostgreSQL 18<br/>applied)]
       traefik --> apps[apps, OIDC with authentik<br/>planned]
+      cfd2 -.->|OIDC demo route, planned| apps
       cfd3[cloudflared arm-1-ci<br/>applied] --> sshd[sshd :22<br/>CI key, loopback only]
       cfd3 -.->|k3s API: helm, applied| k3s
       k3s --> plat[cert-manager, CNPG operator,<br/>Barman plugin<br/>stacks/platform: applied]

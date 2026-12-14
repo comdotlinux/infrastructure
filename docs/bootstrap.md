@@ -17,7 +17,7 @@ purpose only:
 | `import-stack-oci.sh`  | one-time `tofu import` of the existing resources, with their OCIDs                    |
 | `micro-1.vars`         | exports Cloudflare ids, team name, two hostnames, owner email, OTP IdP id, SSH        |
 | `cloudflare-token`     | Cloudflare API token (permissions below), mode 600                                    |
-| `arm-1.vars`           | exports Cloudflare ids, team name, four hostnames, owner email, OTP IdP id, SSH       |
+| `arm-1.vars`           | exports Cloudflare ids, team name, five hostnames, owner email, OTP IdP id, SSH       |
 | `arm-1-ci-ed25519.pub` | CI public key for arm-1; the private key is never kept on the laptop                  |
 
 The Cloudflare API token needs, for `bootstrap/micro-1`: Account, Cloudflare Tunnel,
@@ -285,10 +285,16 @@ tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.
   `authentik-secrets` and `check` ran on 2026-12-13, `restore-secrets` not yet): the
   Oracle Vault copies, the namespace `authentik`
   and its Secrets. See [Secrets for authentik](#secrets-for-authentik).
+- `authentik.tf` and `vm-env.sh identity-secrets` for step 6 (laptop; not yet
+  applied or run): a second route in the `authentik` tunnel, the OIDC demo hostname
+  to `http://oidc-demo.oidc-demo.svc.cluster.local:9009`, its DNS record, and the
+  Secrets and Vault copies of the Google client, the authentik API token and the
+  demo. See [identity.md](identity.md).
 
 `arm-1.vars` exports `TF_VAR_cloudflare_account_id`, `TF_VAR_cloudflare_zone_id`,
 `TF_VAR_team_name` (the Zero Trust team name), `TF_VAR_ssh_hostname`,
 `TF_VAR_kube_hostname`, `TF_VAR_auth_hostname` (authentik, in the same zone),
+`TF_VAR_oidc_demo_hostname` (the OIDC demo of step 6, same zone; [identity.md](identity.md)),
 `TF_VAR_owner_ssh_hostname`, `TF_VAR_owner_email` and `TF_VAR_owner_idp_ids` (a JSON
 list of the Access identity provider ids allowed for the owner's SSH: passkeys and
 one-time PIN; [ssh-access.md](ssh-access.md)),
