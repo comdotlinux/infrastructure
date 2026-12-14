@@ -57,3 +57,38 @@ resource "terraform_data" "k3s" {
     }
   }
 }
+
+# containerd's default AppArmor profile as containerd v2.3.8 renders it, written to
+# /etc/apparmor.d/cri-containerd.apparmor.d on arm-1 and loaded, in place of the
+# v2.3.7 one k3s v1.37.3+k3s1 loads. Remove once k3s bundles containerd >= 2.3.8: the
+# owner's call. Why and how it was rendered: docs/k3s.md#apparmor-profile-for-containers.
+resource "terraform_data" "containerd_apparmor" {
+  # The full profile text, not a hash: the plan comment shows what changes.
+  triggers_replace = {
+    profile = file("${path.module}/cri-containerd.apparmor.d")
+    script  = filesha256("${path.module}/apparmor-profile.sh")
+  }
+
+  # Same path as terraform_data.k3s, with its own log. Nothing here is sensitive, so
+  # the apply shows this command and its two fixed lines; ssh and the script print only
+  # to $RUNNER_TEMP/k3s-apparmor.log, which the step 'k3s install log' filters.
+  provisioner "local-exec" {
+    interpreter = ["bash", "-c"]
+    command     = <<-EOT
+      set -euo pipefail
+      log="$${RUNNER_TEMP:?RUNNER_TEMP is not set}/k3s-apparmor.log"
+      if { printf 'PROFILE_B64=%q PROFILE_SHA256=%q\n' "$PROFILE_B64" "$PROFILE_SHA256"
+           cat "$SCRIPT"; } | arm1-ssh.sh 'sudo -n bash -s' >"$log" 2>&1; then
+        echo "AppArmor profile loaded on arm-1"
+      else
+        echo "AppArmor profile failed: see the step 'k3s install log' of this job" >&2
+        exit 1
+      fi
+    EOT
+    environment = {
+      PROFILE_B64    = filebase64("${path.module}/cri-containerd.apparmor.d")
+      PROFILE_SHA256 = filesha256("${path.module}/cri-containerd.apparmor.d")
+      SCRIPT         = "${path.module}/apparmor-profile.sh"
+    }
+  }
+}

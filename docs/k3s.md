@@ -3,10 +3,15 @@
 `stacks/k3s` installs single-node k3s on arm-1 and upgrades it. Status: planned and
 applied through Digger on a pull request (2026-12-13), tested with stubs
 (`stacks/k3s/install-k3s.test.sh`). The install has run; an upgrade has not.
+It also installs containerd's default AppArmor profile in its v2.3.8 form: written
+and applied through Digger on a pull request (2026-12-14) ([below](#apparmor-profile-for-containers)).
 
 ## How it runs
 
-The stack has one resource, `terraform_data.k3s`. Its `local-exec` provisioner pipes
+The stack has two resources: `terraform_data.k3s`, described here, and
+`terraform_data.containerd_apparmor`
+([AppArmor profile for containers](#apparmor-profile-for-containers)).
+The `local-exec` provisioner of `terraform_data.k3s` pipes
 `stacks/k3s/install-k3s.sh` to `sudo -n bash -s` on arm-1 through
 `scripts/arm1-ssh.sh`, over the `arm-1-ci` tunnel and Access
 ([bootstrap.md](bootstrap.md#bootstraparm-1)). OpenTofu's own SSH connection cannot
@@ -139,6 +144,155 @@ The pinned k3s `install.sh`, before it starts k3s, reloads the running rules fro
 lines 1191 to 1195 at that tag; `k3s-killall.sh` has a similar line). That keeps the
 rules above and Docker's chains.
 
+## AppArmor profile for containers
+
+Status: written and tested offline (`stacks/k3s/apparmor-profile.test.sh`, a local
+apply with a stubbed SSH command, the profile parsed by Ubuntu 26.04's
+`apparmor_parser` 5.0.2); applied through Digger on a pull request (2026-12-14): loaded in enforce mode, CloudNativePG postgres starts with it.
+
+### Why
+
+- On arm-1's Ubuntu 26.04 kernel with `kernel.apparmor_restrict_unprivileged_unconfined=1`,
+  runc's switch to the container profile becomes a stack: the container's processes
+  carry the label `cri-containerd.apparmor.d//&unconfined`
+  ([containerd#14485](https://github.com/containerd/containerd/issues/14485),
+  [Launchpad 2172640](https://bugs.launchpad.net/ubuntu/+source/linux/+bug/2172640)).
+- k3s v1.37.3+k3s1 bundles containerd v2.3.7-k3s1, whose `contrib/apparmor` is the
+  same as upstream v2.3.7 (both files compared at k3s-io/containerd commit
+  `605c492164bf52dfbf3fb1c9a2388f2483579f77`). Its default profile allows signals and ptrace only with
+  `peer=cri-containerd.apparmor.d`, so processes of one container cannot signal each
+  other. Seen on arm-1: CloudNativePG's postgres failed with `pg_ctl: could not send
+  stop signal: Permission denied`, and authentik failed its startup probes.
+- Fixed upstream by [containerd#14487](https://github.com/containerd/containerd/pull/14487), backported to 2.3 in
+  [#14590](https://github.com/containerd/containerd/pull/14590) and released in containerd v2.3.8. k3s takes it in its next
+  release cycle, with no release before that
+  ([k3s#15079](https://github.com/k3s-io/k3s/issues/15079)).
+- The sysctl stays at `1`. Setting it to `0` would weaken Ubuntu's restriction on
+  unprivileged user namespaces for the whole host; the owner decided against it.
+
+### The profile
+
+`stacks/k3s/cri-containerd.apparmor.d` is `defaultTemplate` from
+`contrib/apparmor/template.go` at containerd v2.3.8 (tag commit
+[`016b29729935b9c36a2c20a88ec3a648f8550e2f`](https://github.com/containerd/containerd/blob/016b29729935b9c36a2c20a88ec3a648f8550e2f/contrib/apparmor/template.go)), rendered with Go's
+`text/template` and the values `loadData` in that file would use on arm-1:
+
+| Field           | Value                          | Why                                                                                           |
+| --------------- | ------------------------------ | --------------------------------------------------------------------------------------------- |
+| `Name`          | `cri-containerd.apparmor.d`    | `appArmorDefaultProfileName` in `internal/cri/sputil/securityprofile_linux.go`                |
+| `Abi`           | `abi/3.0`                      | set when `/etc/apparmor.d/abi/3.0` exists; Ubuntu 26.04's `apparmor` 5.0.2 package ships it   |
+| `Imports`       | `#include <tunables/global>`   | `/etc/apparmor.d/tunables/global` exists (same package); otherwise `@{PROC}=/proc/`           |
+| `InnerImports`  | `#include <abstractions/base>` | `/etc/apparmor.d/abstractions/base` exists (same package)                                     |
+| `DaemonProfile` | `unconfined`                   | containerd's own `/proc/self/attr/current`; k3s's containerd runs unconfined                  |
+| `RootlessKit`   | empty                          | set only when `rootlesskit` is on containerd's `PATH`; it only adds a `signal (receive)` rule |
+
+No condition in the template depends on the parser or kernel version: the `abi` line
+depends on a file. `apparmor-profile.sh` checks that the three files exist on arm-1
+before it changes anything. `DaemonProfile` and `RootlessKit` were not checked on
+arm-1.
+
+Difference to v2.3.7 (tag commit
+[`6f589cf13dc01a5b493911355427e05b2ff005d7`](https://github.com/containerd/containerd/blob/6f589cf13dc01a5b493911355427e05b2ff005d7/contrib/apparmor/template.go)), rendered with the same
+values:
+
+```diff
+@@ network @@
+   network,
++  # Disallow AF_ALG (Linux kernel crypto API); see https://copy.fail/
++  deny network alg,
++  # Disallow AF_VSOCK to prevent host/guest communication.
++  deny network vsock,
+   capability,
+@@ signal @@
+   signal (send,receive) peer=cri-containerd.apparmor.d,
++  # With kernel.apparmor_restrict_unprivileged_unconfined=1, an unprivileged
++  # profile change is converted to stacking, producing "cri-containerd.apparmor.d//&unconfined".
++  # Allow signals to peers with this stacked label as well.
++  signal (send,receive) peer=cri-containerd.apparmor.d//&unconfined,
+@@ ptrace @@
+   ptrace (trace,tracedby,read,readby) peer=cri-containerd.apparmor.d,
++  # Same stacked-label peer as the signal rule above.
++  ptrace (trace,tracedby,read,readby) peer=cri-containerd.apparmor.d//&unconfined,
+```
+
+- The two stacked-peer rules are the fix.
+- The two `deny network` rules are a second change in v2.3.8
+  ([#14680](https://github.com/containerd/containerd/pull/14680)): containers can no longer open `AF_ALG` (kernel crypto
+  API) or `AF_VSOCK` sockets. k3s will ship them with containerd v2.3.8 too. None of
+  the workloads planned here is known to use either family; not tested.
+- Ubuntu 26.04's `apparmor_parser` 5.0.2 (`5.0.2-0ubuntu1~26.04.1`) parses both
+  renderings (`apparmor_parser -Q -K -S`). Compiled against the `abi/3.0` feature set
+  the two give different policy, so the new rules are not dropped.
+
+### How it is installed
+
+`terraform_data.containerd_apparmor` holds the full profile text and the hash of
+`apparmor-profile.sh` in `triggers_replace`. The plan comment shows the whole profile
+when it is first created and the changed lines after an edit; a change to either
+replaces the resource and runs the script again. Its `local-exec` provisioner works
+like the k3s one: one line with `PROFILE_B64` and `PROFILE_SHA256`, then the script,
+piped to `sudo -n bash -s` on arm-1 through `scripts/arm1-ssh.sh`.
+
+`apparmor-profile.sh`, as root on arm-1:
+
+1. Decodes the profile and checks it against `PROFILE_SHA256` and its profile line.
+2. Checks that the three files of the table above exist, that AppArmor is enabled and
+   that `apparmor_parser` is installed. Otherwise it stops and changes nothing.
+3. Writes `/etc/apparmor.d/cri-containerd.apparmor.d`, root:root, mode 644, through a
+   new file in `/etc` and a rename, only when the content differs. The temporary file
+   is never in `/etc/apparmor.d`, which `apparmor.service` loads in full at boot.
+4. Runs `apparmor_parser -r` on it and checks that
+   `/sys/kernel/security/apparmor/profiles` lists `cri-containerd.apparmor.d (enforce)`.
+
+It does not restart k3s or any pod. Its lines start with `apparmor:` and a space; the step
+`k3s install log` prints only those from `$RUNNER_TEMP/k3s-apparmor.log`. The full
+output stays in `/var/log/k3s-apparmor.log` on arm-1.
+
+### Why it stays in force
+
+- **k3s restarts**: containerd's `LoadDefaultProfile` returns without loading when
+  `isLoaded` finds a profile of that name in `/sys/kernel/security/apparmor/profiles`
+  ([`contrib/apparmor/apparmor.go`](https://github.com/containerd/containerd/blob/6f589cf13dc01a5b493911355427e05b2ff005d7/contrib/apparmor/apparmor.go) and
+  `template.go`, v2.3.7). It runs for every container with the `RuntimeDefault`
+  profile (`internal/cri/sputil/apparmor_linux.go`, k3s-io/containerd v2.3.7-k3s1).
+  So once this profile is loaded, containerd uses it.
+- **Boot**: `apparmor.service` runs `apparmor.systemd reload`, which loads every file in
+  `/etc/apparmor.d`; the unit has `DefaultDependencies=no` and
+  `Before=sysinit.target`
+  ([`init/apparmor.service`](https://gitlab.com/apparmor/apparmor/-/blob/v5.0.2/init/apparmor.service),
+  [`init/rc.apparmor.functions`](https://gitlab.com/apparmor/apparmor/-/blob/v5.0.2/init/rc.apparmor.functions),
+  AppArmor v5.0.2). The k3s unit that the pinned `install.sh` writes does not set
+  `DefaultDependencies=no`, so systemd orders it after `sysinit.target`
+  ([systemd.service, Default Dependencies](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html#Default%20Dependencies)).
+  The file is loaded before containerd starts.
+- **Running containers**: `apparmor_parser -r` replaces the profile in the kernel.
+  `aa_replace_profiles` marks the old version stale, and tasks confined by it switch
+  to the new one when they next notice
+  ([`security/apparmor/policy.c`](https://github.com/torvalds/linux/blob/v7.0/security/apparmor/policy.c),
+  Linux v7.0). That this covers the stacked label of running containers is not
+  tested; the steps below recreate the affected pods anyway.
+
+### After the first apply
+
+The owner, on arm-1 or with a kubeconfig:
+
+1. Delete the pod `authentik-db-1` in the namespace `authentik` (its database is
+   still empty). CloudNativePG recreates it.
+2. If the Cluster `authentik-db` stays unrecoverable, the owner decides whether to
+   delete the Cluster and its PVC.
+3. Restart the authentik deployments in the namespace `authentik`.
+4. Run the Digger apply of the authentik pull request again.
+
+### Removal
+
+Once a k3s release bundles containerd v2.3.8 or later (its release notes name the
+containerd version), removing the profile is the owner's call: a pull request removes
+the resource, the profile and the script, and the owner removes
+`/etc/apparmor.d/cri-containerd.apparmor.d` on arm-1 by hand (`tofu destroy` only
+drops the resource from the state). The loaded profile stays until the next reboot;
+after it, containerd loads its own. Until then this file shadows any later change to
+containerd's template.
+
 ## Kubeconfig for later stacks
 
 `scripts/arm1-kube.sh`, for `stacks/platform` ([platform.md](platform.md)) and the
@@ -199,7 +353,8 @@ or GitHub secrets.
 ## What is public
 
 The plan comment shows the resource, the version, the two pinned sums, the script's
-hash and `kube_hostname = (sensitive value)`. Because `KUBE_HOSTNAME` is sensitive,
+hash and `kube_hostname = (sensitive value)`; for the AppArmor resource, the
+profile text and its script's hash. Because `KUBE_HOSTNAME` is sensitive,
 the apply shows `(output suppressed due to sensitive value in config)` for the
 provisioner; with `-concise` it shows nothing. On failure, the error shows the
 provisioner's command text and one fixed line.
@@ -243,3 +398,8 @@ On 2026-12-13, through Digger on a pull request:
   shown only by the system pods running: CoreDNS, metrics-server, Traefik and
   local-path-provisioner. Not checked: that `cni0` is the bridge name on arm-1.
 - That GitHub masks every line of the multi-line `ARM1_SSH_PRIVATE_KEY` in the log.
+- The AppArmor profile on arm-1: the apply, `apparmor_parser` against the real
+  kernel, that the profile is loaded at boot before k3s starts, that running
+  containers pick up the replaced profile, and that postgres and authentik start
+  with it. Also not checked: containerd's `DaemonProfile` and `RootlessKit` values on
+  arm-1, and that no workload needs `AF_ALG` or `AF_VSOCK` sockets.

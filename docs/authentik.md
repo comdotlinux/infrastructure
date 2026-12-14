@@ -2,7 +2,7 @@
 
 `stacks/authentik` runs authentik in the k3s cluster on arm-1, on a CloudNativePG
 PostgreSQL 18 cluster with backups to Oracle Object Storage, and publishes its login
-page through a Cloudflare tunnel. Status: written, tested offline; not yet applied.
+page through a Cloudflare tunnel. Status: applied through Digger on a pull request (2026-12-14); the tunnel stays off (0 replicas) until checked; first login not yet done.
 
 ## What it creates
 
