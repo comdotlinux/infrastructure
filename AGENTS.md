@@ -6,10 +6,16 @@ The rules below always apply. Read the files under "Details" before working on t
 
 ## GitHub account
 
-- Always work as `comdotlinux`. At the start of every session run
-  `/usr/bin/gh auth switch -u comdotlinux`, and confirm with `/usr/bin/gh auth status`
-  before any `gh` command that creates or changes something. Call `gh` by absolute
-  path.
+- Always work as `comdotlinux`. The active `gh` account is global to the machine, and
+  another terminal can run `gh auth switch` at any time. On 2026-12-14 a merge ran as
+  the wrong account and was refused. So check the account every time, not once per
+  session.
+- Run `/usr/bin/gh auth status --active` immediately before every `gh` command that
+  creates or changes something (PR create, merge or comment, variable set, workflow run)
+  and before every `git push`, in the same shell command. Stop if the active account is
+  not `comdotlinux`, then run `/usr/bin/gh auth switch -u comdotlinux`. Example:
+  `/usr/bin/gh auth status --active 2>&1 | grep -q 'account comdotlinux ' && /usr/bin/gh pr merge <n>`.
+  Call `gh` by absolute path.
 - Commits use the repository-local identity (`git config user.name` /
   `user.email`); never change global git config.
 - No attribution lines, no session links in commits, pull requests or comments.
