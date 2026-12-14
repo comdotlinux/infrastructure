@@ -19,7 +19,7 @@ All in the namespace `authentik`, through the Digger project `authentik`
 | `ScheduledBackup` `authentik-db-daily` | base backup at 03:00 every day, the first one at once                       |
 | Helm release `authentik`               | server and worker, one replica each, bundled PostgreSQL off                 |
 | `Deployment` `cloudflared`             | `authentik` tunnel, `--post-quantum`; 0 replicas if `tunnel_enabled` false  |
-| 3 `NetworkPolicy` objects              | ingress: default deny, server from cloudflared, database                    |
+| 4 `NetworkPolicy` objects              | ingress: default deny, server from cloudflared, database; authentik egress  |
 
 Versions, newest stable on 2026-12-13:
 
@@ -207,8 +207,8 @@ Checked on 2026-12-14:
 ## Network policies
 
 k3s enforces NetworkPolicy with its embedded controller; `stacks/k3s` does not
-disable it. Ingress only, egress stays open (the database needs Object Storage,
-cloudflared needs Cloudflare). Kubernetes always allows traffic from the node to its
+disable it. Egress is restricted for the authentik pods only; it stays open for the
+database (Object Storage) and cloudflared (Cloudflare). Kubernetes always allows traffic from the node to its
 pods, so kubelet probes pass (Kubernetes docs, "Network Policies").
 
 - `default-deny-ingress`: no ingress to any pod of the namespace.
@@ -219,6 +219,15 @@ pods, so kubelet probes pass (Kubernetes docs, "Network Policies").
   networking: "the operator can reach every cluster pod on ports 8000 and 5432"), and
   anything from pods of the same cluster. The Barman Cloud sidecar runs inside the
   database pod.
+- `authentik-egress`: the authentik server and worker pods
+  (`app.kubernetes.io/name=authentik`) may connect to DNS (UDP and TCP 53 to the
+  `k8s-app=kube-dns` pods in `kube-system`), to the database pods on TCP 5432, and to
+  `0.0.0.0/0` except `169.254.0.0/16`. That blocks the instance metadata service
+  (`169.254.169.254`), so a request forged through authentik (for example a
+  server-side fetch of a URL) cannot read the VM's metadata. DNS and PostgreSQL are
+  also allowed by pod selector, so they do not depend on whether the policy
+  controller matches pod addresses against `ipBlock`. Not yet applied; after the
+  apply, check that the login page loads and sign-in works.
 
 ## What the plan shows
 
@@ -524,7 +533,7 @@ What `start` applies:
 - A `NetworkPolicy` `authentik-db-restore-test-ingress`: the test pods accept TCP
   8000 and 5432 from the CloudNativePG operator only, as `authentik-db-ingress` does
   for the live cluster. `default-deny-ingress` would otherwise block the operator;
-  authentik pods get no access. Egress is open in the namespace, so the restore
+  authentik pods get no access. Egress of the test pods is open, so the restore
   reaches Object Storage.
 
 Why it is safe:

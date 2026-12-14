@@ -299,8 +299,8 @@ containerd's template.
 stacks after it.
 Tested with stubs (`scripts/arm1-kube.test.sh`) and run for the `stacks/platform` plan
 and apply on 2026-12-13 ([platform.md](platform.md#tested)). The Digger job
-runs it from `.trusted` only when the job's project is `platform`
-(`fromJSON(inputs.spec).job.projectName`). No kubeconfig is stored in state, outputs
+runs it from `.trusted` only when the job's project directory is `stacks/platform` or
+`stacks/authentik` (`.job.projectDir` of the spec, [pipeline.md](pipeline.md#projects)). No kubeconfig is stored in state, outputs
 or GitHub secrets.
 
 1. It starts `cloudflared access tcp --hostname <kube hostname> --url
