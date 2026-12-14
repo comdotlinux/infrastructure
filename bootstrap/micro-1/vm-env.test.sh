@@ -16,7 +16,7 @@ cat >"$tmp/bin/ssh" <<'EOF'
 echo "$*" >>"$LOG/ssh.args"
 while [[ $1 == -o ]]; do shift 2; done
 shift # host
-HOME=$FAKE_VM exec bash -c "$*"
+cd "$FAKE_VM" && HOME=$FAKE_VM exec bash -c "$*"
 EOF
 cat >"$tmp/bin/sudo" <<'EOF'
 #!/usr/bin/env bash
@@ -171,5 +171,67 @@ FAKE_ORGS=$'dggr-def-0123abcd\ndggr-def-89abcdef' check 1 "install-policy, two o
 # $tmp/old.$n/log holds the run without an organisation.
 grep -q install-policy.sh "$tmp/old.$n/log/sudo.args" "$log/sudo.args" &&
   fail "install-policy.sh run without exactly one organisation"
+
+# deploy: vm-env.sh runs from a scratch clone whose origin is a local bare repository.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.org
+export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.org
+git init -q --bare -b main "$tmp/origin.git"
+git clone -q "$tmp/origin.git" "$tmp/repo" 2>/dev/null
+src="$tmp/repo/bootstrap/micro-1"
+mkdir -p "$src"
+cp -p "$here"/{vm-env.sh,compose.yml,install-policy.sh,access-policy.rego,setup.sh} "$src/"
+git -C "$tmp/repo" add -A && git -C "$tmp/repo" commit -qm init && git -C "$tmp/repo" push -q origin main
+deploy() { # expected-exit name
+  local want=$1 name=$2 got=0
+  "$src/vm-env.sh" deploy >"$tmp/out" 2>&1 || got=$?
+  if [[ $want == "$got" ]]; then ok "$name: $(tail -n 1 "$tmp/out")"
+  else fail "$name (exit $got): $(cat "$tmp/out")"; fi
+}
+cat >"$tmp/bin/scp" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$LOG/scp.args"
+args=()
+while [[ $# -gt 0 ]]; do case $1 in -q) shift ;; -o) shift 2 ;; *) args+=("$1"); shift ;; esac; done
+dest=${args[-1]#*:}
+cp "${args[@]:0:${#args[@]}-1}" "$FAKE_VM/$dest"
+EOF
+chmod +x "$tmp/bin/scp"
+
+reset
+deploy 0 "deploy, clean checkout at origin/main"
+want="-q -o ControlPath=none $src/compose.yml $src/install-policy.sh $src/access-policy.rego user@vm.example.org:infrastructure/bootstrap/micro-1/"
+[[ $(<"$log/scp.args") == "$want" ]] || fail "deploy copied: $(<"$log/scp.args")"
+copied=$(cd "$vm" && echo *)
+[[ $copied == "access-policy.rego compose.yml install-policy.sh secrets.env" ]] || fail "files on the VM: $copied"
+cmp -s "$src/compose.yml" "$vm/compose.yml" || fail "compose.yml differs on the VM"
+[[ -x $vm/install-policy.sh ]] || fail "install-policy.sh not executable on the VM"
+want=$'docker compose --env-file secrets.env up -d --wait --wait-timeout 180\ndocker compose --env-file secrets.env ps --format table {{.Service}}\\t{{.State}}\\t{{.Status}}'
+[[ $(<"$log/sudo.args") == "$want" ]] || fail "deploy ran on the VM: $(<"$log/sudo.args")"
+[[ $(head -n 1 "$log/ssh.args") == "-o ControlPath=none user@vm.example.org mkdir -p infrastructure/bootstrap/micro-1" ]] ||
+  fail "first ssh call: $(head -n 1 "$log/ssh.args")"
+[[ $(wc -l <"$log/ssh.args") == 2 ]] || fail "deploy made $(wc -l <"$log/ssh.args") ssh calls, want 2"
+cmp -s "$tmp/before" "$vm/secrets.env" || fail "deploy changed secrets.env"
+grep -q 'POSTGRES_PASSWORD\|pg-pass' "$tmp/out" && fail "deploy printed a secret"
+
+reset
+echo '# local edit' >>"$src/compose.yml"
+deploy 1 "deploy, uncommitted change refused"
+grep -q 'not clean' "$tmp/out" || fail "no reason for the refusal"
+unchanged "deploy, dirty"
+[[ ! -e $log/scp.args ]] || fail "deploy, dirty: scp was called"
+git -C "$tmp/repo" checkout -q -- .
+
+reset
+: >"$src/untracked"
+deploy 1 "deploy, untracked file refused"
+unchanged "deploy, untracked"
+mkdir "$tmp/untracked.$n" && mv "$src/untracked" "$tmp/untracked.$n/"
+
+reset
+git -C "$tmp/repo" commit -q --allow-empty -m ahead
+deploy 1 "deploy, HEAD ahead of origin/main refused"
+grep -q 'is not origin/main' "$tmp/out" || fail "no reason for the refusal"
+unchanged "deploy, not at main"
+[[ ! -e $log/scp.args ]] || fail "deploy, not at main: scp was called"
 
 exit "$failures"

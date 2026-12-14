@@ -11,6 +11,9 @@
 #        bootstrap/micro-1/vm-env.sh set-app            App values from the copied setup page
 #        bootstrap/micro-1/vm-env.sh install-policy     access policy for the App's organisation
 #        bootstrap/micro-1/vm-env.sh set-hostname       hostname from micro-1.vars, restart
+#        bootstrap/micro-1/vm-env.sh deploy             copy compose.yml and the policy files
+#                                                       from this checkout (clean, at
+#                                                       origin/main), then up -d --wait
 #
 # The GitHub App values stay empty until the App exists; see docs/pipeline.md.
 set -euo pipefail
@@ -19,7 +22,7 @@ die() { echo "vm-env.sh: $*" >&2; exit 1; }
 
 conf="${INFRA_CONFIG_DIR:-$HOME/.config/infrastructure}"
 here="$(cd "$(dirname "$0")" && pwd)"
-remote_dir='infrastructure/bootstrap/micro-1' # clone of this repository on the VM
+remote_dir='infrastructure/bootstrap/micro-1' # on the VM; deploy fills it, no clone needed
 
 [[ -r "$conf/micro-1.vars" ]] || die "missing $conf/micro-1.vars"
 # shellcheck source=/dev/null
@@ -132,5 +135,27 @@ sudo ./install-policy.sh "$org"
 echo "organisation: $org"'
     ssh -o ControlPath=none "$MICRO1_SSH" bash -c "$(printf '%q' "$remote")" "$remote_dir"
     ;;
-  *) die "usage: $0 init | copy-ui-password | prepare-app | set-app | install-policy" ;;
+  deploy)
+    # Only what the VM needs: compose.yml for the stack, install-policy.sh and
+    # access-policy.rego for install-policy. compose.yml mounts no file; secrets.env
+    # stays on the VM and is never touched.
+    git -C "$here" fetch -q origin main || die "git fetch origin main failed"
+    dirty=$(git -C "$here" status --porcelain) || die "not a git checkout: $here"
+    [[ -z $dirty ]] || die "local checkout is not clean, commit or stash first:"$'\n'"$dirty"
+    head=$(git -C "$here" rev-parse HEAD)
+    main=$(git -C "$here" rev-parse origin/main)
+    [[ $head == "$main" ]] || die "HEAD ${head:0:12} is not origin/main ${main:0:12}"
+    # shellcheck disable=SC2016 # expanded by the remote shell
+    remote='set -euo pipefail; cd "$HOME/$0"
+[[ -f secrets.env ]] || { echo "no secrets.env on the VM" >&2; exit 1; }
+chmod 755 install-policy.sh
+sudo docker compose --env-file secrets.env up -d --wait --wait-timeout 180
+sudo docker compose --env-file secrets.env ps --format "table {{.Service}}\t{{.State}}\t{{.Status}}"'
+    ssh -o ControlPath=none "$MICRO1_SSH" mkdir -p "$remote_dir"
+    scp -q -o ControlPath=none "$here/compose.yml" "$here/install-policy.sh" \
+      "$here/access-policy.rego" "$MICRO1_SSH:$remote_dir/"
+    ssh -o ControlPath=none "$MICRO1_SSH" bash -c "$(printf '%q' "$remote")" "$remote_dir"
+    echo "deployed ${head:0:12} to micro-1, all services running or healthy"
+    ;;
+  *) die "usage: $0 init | copy-ui-password | prepare-app | set-app | install-policy | set-hostname | deploy" ;;
 esac
