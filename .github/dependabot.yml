@@ -18,6 +18,7 @@ updates:
       - /stacks/oci
       - /stacks/platform
       - /stacks/authentik
+      - /stacks/identity
     schedule:
       interval: weekly
     cooldown:

@@ -215,6 +215,10 @@ resource "authentik_policy_binding" "oidc_demo_users" {
 # The issuer URL holds the authentik hostname, so it goes into a Secret and not into
 # the Deployment manifest, which the plan would show.
 resource "kubernetes_secret_v1" "oidc_demo_provider" {
+  # The demo starts only after the group binding exists: until then any
+  # authentik user could authorize the application (core_default_app_access).
+  depends_on = [authentik_policy_binding.oidc_demo_users]
+
   metadata {
     name      = "oidc-demo-provider"
     namespace = local.demo_namespace

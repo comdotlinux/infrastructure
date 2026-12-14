@@ -361,6 +361,16 @@ it. A "destroy" or "must be replaced" is a stop.
    `oidc-demo-users` is denied. A member sees the consent page once, then the claims.
 6. From a pod in another namespace, `oidc-demo.oidc-demo.svc:9009` does not answer.
 
+## Public plan comments
+
+- Secret marking hides values in the plan, but not in error text. If an identity
+  plan fails on an API call, the provider's error can contain the full authentik URL
+  (transport errors) or a Cloudflare error page naming the host. Digger then posts it
+  in the public pull request comment: delete or edit that comment. A later fix can
+  reach authentik through a local port-forward so errors show only `127.0.0.1`.
+- Never set `TF_LOG` or `TF_LOG_PROVIDER` for this project: the authentik provider
+  logs full requests and responses, with the bearer token and client secrets.
+
 ## Not yet tested
 
 Everything above: the plan and apply of `bootstrap/arm-1`, `identity-secrets` and
