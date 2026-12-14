@@ -229,7 +229,12 @@ Any "must be replaced" or "destroy" in that plan is a stop. Run on 2026-12-13:
 Applied; the Digger backend runs and receives webhooks. `main.tf` (laptop,
 through `bootstrap/micro-1/run.sh`) creates the Cloudflare tunnel and DNS record; its state stays local and
 encrypted. `setup.sh` runs on the VM (`sudo ./setup.sh`): swap, Docker, then
-`docker compose up -d` once the local `secrets.env` exists with mode 600. `vm-env.sh init`
+`docker compose up -d` once the local `secrets.env` exists with mode 600. Later
+changes to `compose.yml` reach the VM with `just micro1-deploy` (`vm-env.sh deploy`)
+from a clean checkout at `origin/main`; the VM needs no clone of this repository
+([tooling.md](tooling.md)). Deploy overwrites those files in the clone's directory on
+the VM, so do not `git pull` that clone any more; removing it is the owner's call, by
+hand. `vm-env.sh init`
 (laptop) creates that file on the VM without showing a value: random secrets are
 generated there, the tunnel token is piped over SSH, and the GitHub App values stay
 empty until the App exists. `vm-env.sh copy-ui-password` puts the web UI password
