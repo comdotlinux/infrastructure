@@ -7,9 +7,10 @@ Personal infrastructure on the Oracle Cloud **Always Free** tier, declared in
 PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 
 > **Status: work in progress.** Milestone 1 (the pipeline) has run: a pull request
-> was planned and applied through Digger with no changes (2026-12-13). The table
-> below says what has run and what is still a plan. Nothing listed as "planned"
-> works yet.
+> was planned and applied through Digger with no changes (2026-12-13). Milestone 2
+> up to step 5: authentik answers on its public hostname through the tunnel
+> (2026-12-14); Google sign-in (step 6) is still planned. The table below says what
+> has run and what is still a plan. Nothing listed as "planned" works yet.
 
 | Part                                                                           | Status                                                                                                                                           |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -26,7 +27,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | `stacks/k3s`: k3s on arm-1 over the CI tunnel, firewall rules for pods         | planned and applied through the pipeline: k3s v1.37.3+k3s1, node Ready; upgrade not yet run                                                      |
 | `stacks/k3s`: containerd AppArmor profile (v2.3.8 rendering) on arm-1          | planned and applied through the pipeline (2026-12-14): profile loaded in enforce mode; CloudNativePG postgres starts with it                     |
 | `stacks/platform`: cert-manager, CloudNativePG operator, Barman Cloud Plugin   | planned and applied through the pipeline (3 releases); all pods Running, plugin certificates Ready; upgrade not yet run                          |
-| `stacks/authentik`: PostgreSQL 18, backups, authentik, public tunnel           | applied (2026-12-14): database healthy, two backups completed, first login done; tunnel on by this pull request, outside checks pending          |
+| `stacks/authentik`: PostgreSQL 18, backups, authentik, public tunnel           | applied (2026-12-14): database healthy, two backups completed, first login done; tunnel on (#32), outside checks passed                          |
 | Google sign-in, applications (milestone 2, step 6)                             | planned                                                                                                                                          |
 
 ## Architecture
@@ -42,7 +43,7 @@ flowchart LR
     end
     subgraph arm[arm-1: A1.Flex, 4 OCPU, 24 GB]
       k3s[k3s<br/>stacks/k3s: applied] --> traefik[Traefik<br/>ClusterIP]
-      cfd2[cloudflared authentik<br/>tunnel on by this PR,<br/>outside checks pending] --> ak[authentik<br/>stacks/authentik: applied]
+      cfd2[cloudflared authentik<br/>applied, post-quantum<br/>to Cloudflare's edge] --> ak[authentik<br/>stacks/authentik: applied]
       ak --> cnpg[(CloudNativePG<br/>PostgreSQL 18<br/>applied)]
       traefik --> apps[apps, OIDC with authentik<br/>planned]
       cfd3[cloudflared arm-1-ci<br/>applied] --> sshd[sshd :22<br/>CI key, loopback only]
@@ -66,7 +67,7 @@ flowchart LR
 ```
 
 - **micro-1** runs the Digger backend (Docker Compose: `digger_backend`, PostgreSQL
-  19, `cloudflared`; images pinned by digest). It only receives GitHub webhooks, keeps
+  19, `cloudflared`; images pinned by multi-arch index digest). It only receives GitHub webhooks, keeps
   locks and starts jobs. Its tunnel forwards only the paths Digger needs
   ([docs/pipeline.md](docs/pipeline.md#micro-1-tunnel)).
 - **GitHub Actions** hosted runners run `tofu plan` and `tofu apply`. They never run
@@ -140,6 +141,13 @@ As You Go, so the guards below keep usage inside that allowance:
   (about one cent) and a forecast alert at 100 %.
 - **Rules for changes**: no new block volumes, Object Storage kept under 10 GB in the
   Standard tier, quotas and budget never loosened without the owner's approval.
+
+Cost check on 2026-12-14 (read-only, usage API and budget): total cost 0.00 from
+December 2024 to 13 December 2026; budget `always-free-guard` actual 0, forecast 0.
+Pay As You Go means anything above Always Free is billed; the quota policies are what
+block extra capacity. Headroom: the A1 VM uses 4 OCPU and 24 GB, which is 2,976 of
+the 3,000 free OCPU-hours in a 31-day month, so there is none left for compute. Boot
+volumes use 94 of 200 GB. The backup bucket `authentik-backups` holds about 24 MB.
 
 ## How the pipeline is guarded
 
