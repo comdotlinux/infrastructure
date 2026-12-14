@@ -55,6 +55,10 @@ The project must never cost money.
   Cloudflare tunnels. Show the owner any security list or firewall change first.
 - No file deletion, no hostname changes, no sshd config edits.
 - Shell scripts: `#!/usr/bin/env bash`, must pass `shellcheck`.
+- New commands: a `justfile` recipe for every command; logic (conditions, loops,
+  secrets, SSH) goes into a tested script that the recipe calls, never into the recipe
+  ([tooling.md](docs/tooling.md#rule-for-new-commands)). Replaced scripts move to
+  `legacy/`, never deleted.
 - OpenTofu: `tofu fmt -recursive`; `tofu validate` must pass in every stack.
 - Pin versions; pin third-party GitHub Actions to full commit SHAs.
 - PostgreSQL: use major version 19 wherever possible, otherwise the newest major below it.

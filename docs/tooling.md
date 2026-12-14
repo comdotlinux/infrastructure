@@ -6,6 +6,24 @@
 every command. Recipes only call the existing scripts: each script keeps working when
 called by its path, as CI, Digger and the other docs do.
 
+## Rule for new commands
+
+- Every command the owner types is a recipe in the `justfile`.
+- A recipe may hold short glue of at most three lines with no branching, for example
+  `tofu fmt -check -recursive`.
+- Anything with logic goes into a script with its own `*.test.sh`, and the recipe only
+  calls it. Logic means a condition, a loop, a secret, SSH, or a check before writing.
+  Reasons:
+  - `shellcheck` cannot lint recipe bodies.
+  - The tests stub commands such as `ssh`, `oci` and `git` per case, which needs a
+    script.
+  - CI and Digger call scripts directly, without `just`.
+- `scripts/justfile.test.sh` checks that every recipe parses and that every script a
+  recipe calls exists and is executable.
+- No script is deleted. A script that is replaced moves with `git mv` to
+  `legacy/<same path>`, with a line in `legacy/README.md` that says why and what
+  replaced it.
+
 ## Install
 
 1. Install mise (<https://mise.jdx.dev/getting-started.html>) and trust the
