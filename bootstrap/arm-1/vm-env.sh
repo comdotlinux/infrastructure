@@ -197,8 +197,18 @@ read_typed() {
     v=''
     if [[ $name == authentik-apple-private-key ]]; then
       IFS= read -r -p "$name: path of the .p8 file (Enter keeps the Vault copy): " v || true
+      if [[ $v == -----BEGIN* ]]; then
+        # Pasted key text: take the remaining lines off the tty so they never reach the shell or its history.
+        while IFS= read -rs -t 1 _; do :; done
+        die "$name: type the path of the .p8 file, not the key"
+      fi
       v=${v#"${v%%[![:space:]]*}"} v=${v%"${v##*[![:space:]]}"}
-      [[ -z $v ]] || { [[ -f $v && -r $v ]] || die "$name: cannot read the file $v"; v=$(<"$v"); }
+      v=${v#[\"\']} v=${v%[\"\']} v=${v/#\~/$HOME} # drag-and-drop adds quotes
+      if [[ -n $v ]]; then
+        [[ -f $v && -r $v ]] || die "$name: cannot read the file $v"
+        (($(stat -c %s -- "$v") <= 4096)) || die "$name: $v is larger than 4096 bytes, not a .p8 file"
+        v=$(<"$v") v=${v//$'\r'/}
+      fi
     else
       IFS= read -rs -p "$name (not shown; Enter keeps the Vault copy): " v || true
       echo >&2

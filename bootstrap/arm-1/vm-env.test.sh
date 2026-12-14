@@ -763,6 +763,31 @@ bad_source "not a .p8 file" "authentik-apple-private-key is not the PEM text of 
 bad_source "missing .p8 file" "authentik-apple-private-key: cannot read the file" \
   "$ghid" "$ghsecret" "$apple_id" "$team_id" "$key_id" "$tmp/no-such.p8"
 
+# The .p8 path prompt: pasted key text is refused (and drained), CRLF is stripped, "~", quotes
+# and spaces are accepted, a file over 4096 bytes is refused.
+bad_source "pasted PEM text at the path prompt" "type the path of the .p8 file, not the key" \
+  "$ghid" "$ghsecret" "$apple_id" "$team_id" "$key_id" -----BEGIN PRIVATE KEY----- "$p8_body" -----END PRIVATE KEY-----
+grep -qF "$p8_body" "$tmp/out" && fail "pasted PEM text: key material in the output"
+head -c 4097 /dev/zero | tr '\0' 'A' >"$tmp/big.p8"
+bad_source "a .p8 file over 4096 bytes" "is larger than 4096 bytes" \
+  "$ghid" "$ghsecret" "$apple_id" "$team_id" "$key_id" "$tmp/big.p8"
+printf -- '-----BEGIN PRIVATE KEY-----\r\n%s\r\n-----END PRIVATE KEY-----\r\n' "$p8_body" >"$tmp/crlf.p8"
+p8_accepted() { # name path: the .p8 path as typed is accepted and the stored value is $p8
+  reset
+  new_vault
+  sources_in "$tmp/sources-p8" "$ghid" "$ghsecret" "$apple_id" "$team_id" "$key_id" "$2"
+  HOME=$tmp check 0 "identity-sources-secrets, $1" identity-sources-secrets <"$tmp/sources-p8"
+  [[ $(value authentik-apple private_key) == "$p8" ]] || fail "$1: Apple private key differs from the .p8 file's text"
+  [[ $(vault authentik-apple-private-key) == "$p8" ]] || fail "$1: Vault copy differs from the .p8 file's text"
+  no_sources_value "$1"
+}
+p8_accepted "CRLF .p8 file" "$tmp/crlf.p8"
+[[ $(value authentik-apple private_key) != *$'\r'* ]] || fail "CRLF .p8 file: a CR was stored"
+# shellcheck disable=SC2088 # the script under test must get a literal ~
+p8_accepted "path with ~" "~/AuthKey.p8"
+p8_accepted "path in double quotes" "\"$tmp/AuthKey.p8\""
+p8_accepted "path in single quotes with spaces" "  '$tmp/AuthKey.p8'  "
+
 check 1 "unknown subcommand" install
 
 exit "$failures"

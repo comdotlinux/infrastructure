@@ -289,7 +289,7 @@ Not yet seen either way.
   [GitHub and Apple sources](#github-and-apple-sources).
 - `authentik_stage_identification.default`: **imported**, authentik's
   `default-authentication-identification`, with the Google, GitHub and Apple sources
-  in `sources`, in that order. Every other attribute is written as the live value (the blueprint sets
+  in `sources`. Every other attribute is written as the live value (the blueprint sets
   `user_fields` only; the rest are model defaults of 2026.11.0). The blueprint
   "Default - Authentication flow" sets `user_fields` alone, so a blueprint re-apply
   keeps `sources`; check the login page after an authentik upgrade.
@@ -445,8 +445,9 @@ Two more sources with the rules of the Google source: slugs `github` and `apple`
 authentication flow `default-source-authentication`, no enrollment flow,
 `user_matching_mode = "identifier"` (the GitHub user ID, the Apple `sub`): an account
 that no authentik user has linked gets no user. The provider's own second factor is
-trusted: no authentik MFA stage after either. Both are shown on the login page after
-Google. Link them only to the non-admin user; `akadmin` never signs in with them.
+trusted: no authentik MFA stage after either. authentik orders the login
+buttons by name (`authentik/stages/identification/stage.py`, `order_by("name")`), so
+they show as Apple, GitHub, Google. Link them only to the non-admin user; `akadmin` never signs in with them.
 The Apple Developer Program membership is already paid; GitHub OAuth apps are free.
 
 ### Owner order
@@ -502,9 +503,9 @@ Profiles**):
    `AuthKey_<Key ID>.p8` file can be downloaded once. Note the **Key ID** (10
    characters) and the **Team ID** (10 characters, top right under the account name,
    or **Membership details**).
-4. Keep the `.p8` file outside the repository until the recipe has stored it in the
-   Vault, then delete it from the laptop's download folder; the Vault copy is the only
-   one needed.
+4. Keep the `.p8` file outside the repository. Apple allows only one download, so
+   first keep a copy in the password manager. After the recipe has stored it in the
+   Vault, delete the file from the laptop's download folder.
 
 How authentik uses these (`authentik/sources/oauth/types/apple.py`, 2026.11.0):
 
@@ -524,18 +525,22 @@ How authentik uses these (`authentik/sources/oauth/types/apple.py`, 2026.11.0):
   session cookie is `SameSite=None` when authentik sees the request as HTTPS
   (`authentik/root/middleware.py`, `X-Forwarded-Proto: https` from the tunnel), so
   the browser sends it with the POST and the stored `state` is found. If authentik
-  saw plain HTTP, the cookie would be `SameSite=Lax`, the POST would arrive without
-  it, and the Apple login would fail on the state check while Google still works.
-  No Cloudflare change is planned for it. Not yet tested.
+  saw plain HTTP, every source would fail with a `redirect_uri` mismatch, and Apple
+  would also fail on the `SameSite=Lax` cookie: the POST would arrive without it. It
+  sees HTTPS because the cloudflared pod IP (10.42.0.0/16) is inside authentik's
+  default `listen.trusted_proxy_cidrs` (10.0.0.0/8). If
+  `AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS` is narrowed, Apple and the other sources
+  break. No Cloudflare change is planned for it. Not yet tested.
 
 ### Secrets of the sources
 
 `vm-env.sh identity-sources-secrets` (recipe `just arm1-identity-sources-secrets`)
 works like `identity-secrets`: five prompts that do not echo, then a prompt for the
 path of the `.p8` file (the path is typed, the file's text is the value; the key is
-never an argument). Values are trimmed; Enter keeps the Vault copy, so a later run can
-change one value, and six times Enter rewrites both Secrets from the Vault after a
-rebuild. It refuses, before writing anything and without showing the value: a Team
+never an argument; pasted key text is refused, `~` and surrounding quotes or spaces
+are accepted, and a file over 4096 bytes is refused). Values are trimmed; Enter keeps
+the Vault copy, so a later run can change one value, and six times Enter rewrites both
+Secrets from the Vault after a rebuild. It refuses, before writing anything and without showing the value: a Team
 ID or Key ID that is not 10 upper-case letters or digits, a Services ID that is not a
 dotted identifier, and a file that is not `-----BEGIN PRIVATE KEY-----` ...
 `-----END PRIVATE KEY-----`. It restarts nothing.
@@ -581,7 +586,8 @@ Any other change, any "destroy" or "must be replaced" is a stop. The role
 ### Verification of the sources
 
 1. The plan and apply comments show no client ID, Team ID, Key ID or hostname.
-2. The login page shows Google, GitHub and Apple buttons.
+2. The login page shows Apple, GitHub and Google buttons. Before testing Apple, in
+   the admin UI check that the callback URL of each source starts with `https://`.
 3. A GitHub or Apple account that is not linked: no authentik user, the login fails.
 4. After the non-admin user linked both under **Settings**, **Connected services**:
    GitHub and Apple logins sign in as that user, without an authentik MFA prompt.
