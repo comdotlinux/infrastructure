@@ -1,0 +1,165 @@
+# Owner SSH through Cloudflare Access
+
+Status: built, not yet applied or used. The public port 22 is still open on both VMs;
+closing it is a later pull request. Everything here is laptop-only: Cloudflare is
+managed in `bootstrap/arm-1` and `bootstrap/micro-1`, which the pipeline never runs.
+
+## How it works
+
+```text
+laptop ssh --ProxyCommand cloudflared access ssh--> Cloudflare Access (email PIN, owner only)
+  --> tunnel arm-1-ci       --> cloudflared on arm-1 (systemd)  --> sshd localhost:22
+  --> tunnel micro-1-digger --> cloudflared on micro-1 (Docker) --> sshd host.docker.internal:22
+```
+
+- **arm-1**: a new hostname (`TF_VAR_owner_ssh_hostname`, for example
+  `ssh-arm1.example.org`) on the existing `arm-1-ci` tunnel, routed to
+  `ssh://localhost:22`, with its own DNS record and its own Access application
+  `arm-1 owner SSH`. The CI hostname and its Service Auth application stay as they
+  are: the CI application answers 401 instead of a login page and keeps one-hour
+  sessions, and either application can be revoked without the other.
+- **micro-1**: a new hostname (`TF_VAR_ssh_hostname`, for example
+  `ssh-micro1.example.org`) on the existing `micro-1-digger` tunnel, with the
+  application `micro-1 owner SSH`. cloudflared runs in a container, where `localhost`
+  is the container, so the route goes to `ssh://host.docker.internal:22`; the
+  `extra_hosts: host.docker.internal:host-gateway` line in `compose.yml` makes that
+  name the gateway address of Docker's default bridge `docker0` (usually
+  `172.17.0.1`), which is the host. sshd sees the login from the container's address
+  on the Compose network (a `172.x` address).
+- **Access**: each application has one policy, `allow`, that includes only
+  `TF_VAR_owner_email`. Sessions last 24 hours. The owner logs in with the email
+  one-time PIN: `allowed_idps` holds only the One-time PIN provider
+  (`TF_VAR_otp_idp_id`) and `auto_redirect_to_identity` skips the choice of login
+  method, so no other identity provider of the account can sign in to these
+  applications. Each route also sets `origin_request.access.required` with the
+  application's `aud`, so cloudflared on the VM refuses a connection without a valid
+  token for that application even if the application is removed or loosened (as for
+  CI, [bootstrap.md](bootstrap.md#bootstraparm-1)).
+- **SSH itself is unchanged**: the smartcard key in ssh-agent, the same users, the
+  same `authorized_keys`. Cloudflare's short-lived SSH certificates are not used. On
+  arm-1 the login arrives from `127.0.0.1` as `ubuntu`; `AllowUsers ubuntu` already
+  allows it.
+- **The scripts**: every laptop script reaches a VM with `ssh "$ARM1_SSH"` or
+  `ssh "$MICRO1_SSH"`. Pointing those variables at the `*-access` Host aliases below
+  moves all of them to the tunnel without a code change; pointing them back at the
+  public address undoes it. `scripts/arm1-ssh.sh` (CI, `stacks/k3s`) already goes
+  through the CI tunnel and is not affected.
+
+Cost: Access applications, tunnels and DNS records are part of the Zero Trust Free
+plan; the owner uses one user seat ("A user consumes a seat when they perform an
+authentication event", Cloudflare seat management). The Free plan's limit of 50
+custom applications (Cloudflare account limits) leaves room: this adds two, for four
+in total. The Free plan's seat count (50 users) is from Cloudflare's plan page and was
+not re-checked for this change.
+
+## Owner runbook
+
+In order. Steps 1 to 4 change nothing on the VMs' SSH; until step 7 nothing depends on
+the tunnel.
+
+1. **One-time PIN login.** Zero Trust > Integrations > Identity providers: if
+   "One-time PIN" is not listed, select "Add new identity provider" > "One-time
+   PIN". Cloudflare: "OTP is no longer added automatically". No API token change is
+   needed for this.
+   Then note its id, for `TF_VAR_otp_idp_id`. With the API: a token with Account,
+   Access: Organizations, Identity Providers, and Groups, Read (a separate, short-lived
+   token is enough; the bootstrap token does not need it), then
+   `curl -fsS -H "Authorization: Bearer $token" https://api.cloudflare.com/client/v4/accounts/<account id>/access/identity_providers | jq -r '.result[] | select(.type == "onetimepin") | .id'`.
+   In the dashboard the provider's edit page may show the id in its URL; not checked.
+2. **Variables** (outside the repository):
+   - `arm-1.vars`: `export TF_VAR_owner_ssh_hostname=<ssh hostname for arm-1>`,
+     `export TF_VAR_owner_email=<owner email>` and
+     `export TF_VAR_otp_idp_id=<One-time PIN provider id>`.
+   - `micro-1.vars`: `export TF_VAR_ssh_hostname=<ssh hostname for micro-1>`,
+     `export TF_VAR_owner_email=<owner email>`,
+     `export TF_VAR_otp_idp_id=<One-time PIN provider id>` and
+     `export TF_VAR_team_name=<Zero Trust team name>` (the same as in `arm-1.vars`).
+   Both hostnames in the zone of `TF_VAR_cloudflare_zone_id`.
+3. **Cloudflare API token** (`cloudflare-token`): `bootstrap/micro-1` now also needs
+   Account, Access: Apps and Policies, Edit. Both directories read the same token
+   file, and `bootstrap/arm-1` has needed that permission since it was applied, so
+   no change is expected; if the micro-1 plan fails with an authorisation error, add
+   it. No new permission otherwise.
+4. **Apply** (each plan should only add resources and update the tunnel config in
+   place; any destroy or replace is a stop):
+
+   ```sh
+   just arm1 plan -out=arm1.tfplan     # 3 to add, 1 to change
+   just arm1 apply arm1.tfplan
+   just micro1 plan -out=micro1.tfplan # 3 to add, 1 to change
+   just micro1 apply micro1.tfplan
+   ```
+
+5. **micro-1 container**: after this pull request is merged, from a clean checkout at
+   `origin/main`: `just micro1-deploy`. It recreates the cloudflared container with
+   the `extra_hosts` line. Until then the micro-1 SSH route answers with an error.
+6. **cloudflared on the laptop**: install it (a package or the release binary) and
+   check `cloudflared --version`.
+7. **ssh config**: `just ssh-config` prints two Host blocks, `arm-1-access` and
+   `micro-1-access`, from the vars files. Copy them into `~/.ssh/config` by hand.
+8. **Test** (the first run opens the browser for the PIN; the first connection asks
+   to trust a host key under the new name: compare it with the VM's
+   `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`, which you can still run
+   over the public port 22):
+
+   ```sh
+   ssh arm-1-access 'hostname; echo "$SSH_CONNECTION"'   # from 127.0.0.1
+   ssh micro-1-access 'hostname; echo "$SSH_CONNECTION"' # from a 172.x Compose address
+   ```
+
+   If micro-1 refuses: `sudo sshd -T | grep -iE '^(listenaddress|allowusers)'` on
+   micro-1 over port 22; sshd must listen on the `docker0` gateway address (default:
+   all addresses) and allow the user from any source.
+9. **Switch the scripts**: in `arm-1.vars` set `ARM1_SSH=<user>@arm-1-access`, in
+   `micro-1.vars` `MICRO1_SSH=<user>@micro-1-access`. Check with `just arm1-status`
+   for arm-1; for micro-1 the next `just micro1-deploy` uses it.
+
+Afterwards port 22 can be closed in a later pull request (the plan's step 7, part B).
+
+## Break-glass
+
+For when the tunnel or Access is down after port 22 is closed. Needs the owner's OCI
+CLI session (`~/.local/bin/oci session authenticate`, profile `DEFAULT`) and
+`bootstrap.vars`; no state passphrase.
+
+```sh
+just break-glass-open    # port 22 from this laptop's public IPv4 /32, both VMs
+ssh <user>@<public IP of the VM>
+just break-glass-close   # remove it again
+```
+
+`scripts/break-glass-ssh.sh` finds the security list by its name from
+`stacks/oci/main.tf`, reads the address from `https://1.1.1.1/cdn-cgi/trace` over IPv4,
+refuses while Cloudflare WARP is on (the trace must say `warp=off`; through WARP the
+address would be Cloudflare's) and bypasses any proxy (`--noproxy '*'`), prints the
+exact rule it adds or removes and the rule counts, and asks before it
+writes (`--yes` skips the question). It adds one rule, TCP 22 from `<ip>/32`, with the
+description `break-glass-ssh (scripts/break-glass-ssh.sh)`, and `close` removes only
+rules with that description; the rules of `stacks/oci` have none. It writes the whole
+list back with `--if-match` on the etag it read, so a change in between fails instead
+of being lost. A second `open` from the same address, or a `close` with nothing to
+remove, changes nothing. Tested with stubs only (`scripts/break-glass-ssh.test.sh`);
+not yet run against Oracle.
+
+Interaction with OpenTofu: the security list is one resource in `stacks/oci` with its
+rules inline, so OpenTofu sees a break-glass rule as drift. The next plan of
+`stacks/oci` shows it removed, and an apply removes it. That is the intended end state
+(a temporary hole should not outlive the emergency), but the plan is posted as a
+public pull request comment and would show the address. So: run
+`just break-glass-close` before opening any pull request that changes `stacks/oci`.
+Digger plans `stacks/oci` only when a pull request changes it; there is no scheduled
+drift check.
+
+A second net in the pipeline: for the `oci` project, the Digger job runs
+`scripts/break-glass-guard.sh` after the OCI login and before Digger. It reads the
+security list (one signed GET to the OCI API with the job's session; the runner has no
+OCI CLI; the CI user's `read virtual-network-family` covers it) and fails the job if
+any ingress rule carries the break-glass description, before any plan is made. Its
+output names only that description and a count, never an address or OCID. The
+workflow takes the script from the default branch, so the guard works only once it is
+merged to `main`; until then an `oci` job fails with "not on the default branch". Tested
+with stubs only (`scripts/break-glass-guard.test.sh`, request signature checked with
+openssl); not yet run against Oracle. Alternatives not taken: `ignore_changes` on the rules would also hide
+the closing of port 22 and every later rule change from review; a separate network
+security group would need VNIC changes and create rights that the CI user does not
+have.

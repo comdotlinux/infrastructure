@@ -46,8 +46,9 @@ same tool (OpenTofu, gitleaks, actionlint, zizmor), the versions are identical;
   every OpenTofu directory; no state is read), `gitleaks` and `iac-scan` (checkov
   through `uvx`). Not in `just`: CI's offline check of relative Markdown links, which
   stays inline in `ci.yml`.
-- **laptop: state**, **laptop: micro-1**, **laptop: arm-1**: the owner's commands
-  from [bootstrap.md](bootstrap.md). They read `~/.config/infrastructure/` (or
+- **laptop: state**, **laptop: micro-1**, **laptop: arm-1**, **laptop: ssh**: the
+  owner's commands from [bootstrap.md](bootstrap.md) and
+  [ssh-access.md](ssh-access.md). They read `~/.config/infrastructure/` (or
   `INFRA_CONFIG_DIR`). Every recipe that runs `tofu` through a `run.sh` wrapper needs
   the state passphrase; the `vm-env.sh` recipes need SSH to the VM, the `arm1-*`
   Vault recipes an OCI CLI session, the `*-github-*` recipes `gh`. Agents never run

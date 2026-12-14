@@ -5,7 +5,8 @@
 #   $INFRA_CONFIG_DIR/arm-1.vars         exports TF_VAR_cloudflare_account_id,
 #                                        TF_VAR_cloudflare_zone_id, TF_VAR_team_name,
 #                                        TF_VAR_ssh_hostname, TF_VAR_kube_hostname,
-#                                        TF_VAR_auth_hostname,
+#                                        TF_VAR_auth_hostname, TF_VAR_owner_ssh_hostname,
+#                                        TF_VAR_owner_email, TF_VAR_otp_idp_id,
 #                                        ARM1_SSH, optionally ARM1_CI_USER
 #   $INFRA_CONFIG_DIR/cloudflare-token   API token, mode 600; see docs/bootstrap.md for
 #                                        the permissions this directory needs

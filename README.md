@@ -28,6 +28,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | `stacks/k3s`: containerd AppArmor profile (v2.3.8 rendering) on arm-1          | planned and applied through the pipeline (2026-12-14): profile loaded in enforce mode; CloudNativePG postgres starts with it                     |
 | `stacks/platform`: cert-manager, CloudNativePG operator, Barman Cloud Plugin   | planned and applied through the pipeline (3 releases); all pods Running, plugin certificates Ready; upgrade not yet run                          |
 | `stacks/authentik`: PostgreSQL 18, backups, authentik, public tunnel           | applied (2026-12-14): database healthy, two backups completed, first login done; tunnel on (#32), outside checks passed                          |
+| SSH via Cloudflare Access for the owner, both VMs; break-glass recipes         | built, not yet used; port 22 still open ([docs/ssh-access.md](docs/ssh-access.md))                                                               |
 | Restore test of the authentik database                                         | run from the laptop (2026-12-14): latest backup restored into a test cluster, `check` PASS, test cluster removed                                 |
 | Google sign-in, applications (milestone 2, step 6)                             | planned                                                                                                                                          |
 
@@ -40,6 +41,7 @@ flowchart LR
   subgraph oci[Oracle Cloud Always Free]
     subgraph micro[micro-1: E2.1.Micro, 1 GB]
       cfd1[cloudflared] --> digger[Digger backend]
+      sshd1
       digger --> pg1[(postgres)]
     end
     subgraph arm[arm-1: A1.Flex, 4 OCPU, 24 GB]
@@ -65,6 +67,9 @@ flowchart LR
   cnpg -.->|Barman backups, applied| os
   user([Visitors]) --> cf2[Cloudflare tunnel] --> cfd2
   gha -.->|SSH, k3s API: Access service token| cf3[Cloudflare tunnel + Access] -.-> cfd3
+  dev -.->|SSH: Access email PIN<br/>built, not yet used| cf4[Cloudflare tunnels + Access] -.-> cfd3
+  cf4 -.-> cfd1
+  cfd1 -.->|owner SSH| sshd1[sshd :22]
 ```
 
 - **micro-1** runs the Digger backend (Docker Compose: `digger_backend`, PostgreSQL
@@ -94,6 +99,12 @@ flowchart LR
   ([docs/platform.md](docs/platform.md); applied through the pipeline).
 - **Ingress** uses Cloudflare tunnels: `cloudflared` connects outbound, so no inbound
   port other than SSH is open on either VM. Every tunnel runs with `--post-quantum`.
+- **Owner SSH** (built, not yet used; port 22 still open): a hostname per VM on the
+  existing tunnels, each behind its own Access application that lets only the
+  owner's email in (one-time PIN). The laptop uses `cloudflared access ssh` as
+  ProxyCommand; `just ssh-config` prints the Host blocks. Break-glass: `just
+  break-glass-open` adds port 22 for the laptop's IP to the security list,
+  `just break-glass-close` removes it ([docs/ssh-access.md](docs/ssh-access.md)).
 - **State** lives in an Object Storage bucket through its S3-compatible API,
   encrypted by OpenTofu (`pbkdf2` + `aes_gcm`, enforced) before it leaves the runner.
 
@@ -113,6 +124,9 @@ scripts/digger-guard.sh               App bot or owner run, owner-only, no forks
 scripts/digger-mask.sh                masks the Digger job token and backend hostname
 scripts/oci-oidc-login.sh             GitHub OIDC token -> OCI session token
 scripts/arm1-ssh.sh                   SSH to arm-1 through tunnel and Access (+ self-test); used by stacks/k3s
+scripts/ssh-config.sh                 prints the owner's ssh_config Host blocks for both VMs (+ self-test)
+scripts/break-glass-ssh.sh            break-glass: port 22 for the laptop's IP, open and close (+ self-test)
+scripts/break-glass-guard.sh          Digger job, oci project: refuses while a break-glass rule exists (+ self-test)
 scripts/arm1-kube.sh                  k3s API through tunnel and Access for a Digger job (+ self-test); used by stacks/platform
 bootstrap/state/                      laptop: state bucket, S3 key user, OIDC trust, Vault secret store, authentik backup bucket and alarms
 bootstrap/state/github-env.sh         laptop: sets and rotates the production environment secrets

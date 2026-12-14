@@ -16,7 +16,9 @@ through Digger on 2026-12-13, with no changes. What has run and what has not:
    approval of the `production` environment.
 4. The job logs in to OCI with the GitHub OIDC token
    (`scripts/oci-oidc-login.sh`), runs OpenTofu and comments the result on the pull
-   request.
+   request. For `stacks/oci` it first refuses while a break-glass SSH rule is on the
+   security list (`scripts/break-glass-guard.sh`,
+   [ssh-access.md](ssh-access.md#break-glass)).
 
 ## Planning and applying through Digger
 

@@ -3,9 +3,12 @@
 # owner's inputs loaded from files outside the repository.
 #
 #   $INFRA_CONFIG_DIR/micro-1.vars       exports TF_VAR_cloudflare_account_id,
-#                                        TF_VAR_cloudflare_zone_id, TF_VAR_digger_hostname
+#                                        TF_VAR_cloudflare_zone_id, TF_VAR_digger_hostname,
+#                                        TF_VAR_ssh_hostname, TF_VAR_owner_email,
+#                                        TF_VAR_team_name, TF_VAR_otp_idp_id
 #   $INFRA_CONFIG_DIR/cloudflare-token   API token (Account: Cloudflare Tunnel Edit,
-#                                        Zone: DNS Edit), mode 600
+#                                        Access: Apps and Policies Edit; Zone: DNS
+#                                        Edit), mode 600
 #   $INFRA_CONFIG_DIR/state-passphrase   see bootstrap/state/run.sh
 #
 # Usage: bootstrap/micro-1/run.sh init
