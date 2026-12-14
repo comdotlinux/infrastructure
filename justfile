@@ -193,12 +193,17 @@ arm1-remove-ci-key:
 arm1-authentik-secrets:
     bootstrap/arm-1/vm-env.sh authentik-secrets
 
+# Step 6: asks for the Google client and the authentik API token; Vault copies, then Secrets (needs an OCI CLI session)
+[group('laptop: arm-1')]
+arm1-identity-secrets:
+    bootstrap/arm-1/vm-env.sh identity-secrets
+
 # authentik Secrets from the Vault only, after a rebuild (needs an OCI CLI session)
 [group('laptop: arm-1')]
 arm1-restore-secrets:
     bootstrap/arm-1/vm-env.sh restore-secrets
 
-# authentik Secrets against their Vault copies, by hash (needs an OCI CLI session)
+# authentik and step 6 Secrets against their Vault copies, by hash (needs an OCI CLI session)
 [group('laptop: arm-1')]
 arm1-check:
     bootstrap/arm-1/vm-env.sh check

@@ -98,6 +98,12 @@ variable "auth_hostname" {
   sensitive   = true
 }
 
+variable "oidc_demo_hostname" {
+  description = "Public hostname of the OIDC demo application of stacks/identity, for example oidc-demo.example.org. Same zone; through the authentik tunnel, no Access application."
+  type        = string
+  sensitive   = true
+}
+
 variable "team_name" {
   description = "Zero Trust team name (the <team> of <team>.cloudflareaccess.com); cloudflared checks the Access token against it."
   type        = string
