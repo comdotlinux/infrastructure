@@ -71,7 +71,7 @@ import {
 resource "authentik_system_settings" "this" {
   # Relative: Cloudflare answers /cdn-cgi/trace on the authentik hostname itself, and
   # its kex= line shows whether the browser's key exchange is post-quantum.
-  footer_links = [{ name = "Connection check: post-quantum key exchange", href = "/cdn-cgi/trace" }]
+  footer_links = [{ name = "Post-quantum check: connection key exchange", href = "/cdn-cgi/trace" }]
 
   avatars                      = "gravatar,initials"
   default_user_change_name     = true

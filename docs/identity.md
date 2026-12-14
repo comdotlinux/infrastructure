@@ -14,7 +14,7 @@ OAuth2 provider, the application, the group and binding, the demo Deployment).
 - Google's 2-Step Verification is trusted: no authentik MFA stage after a Google
   login. Google is linked to a new non-admin authentik user only; `akadmin` keeps
   password and TOTP and never signs in with Google.
-- A footer link on every flow page, "Connection check: post-quantum key exchange", to
+- A footer link on every flow page, "Post-quantum check: connection key exchange", to
   `/cdn-cgi/trace` ([authentik.md](authentik.md#post-quantum)), shown as a ribbon
   across the top-right corner by the default brand's custom CSS
   ([Default brand](#default-brand-the-corner-ribbon)).
@@ -171,6 +171,9 @@ and this document does not claim it is:
 - Global `change_application` and `change_oauth2provider` reach every application and
   provider created later, not only the demo.
 - `edit_system_settings` covers every system setting (see above).
+- Global `change_brand` can repoint the authentication or recovery flow of every
+  brand, or set custom CSS that defaces the login page or turns it into a phishing
+  page. Safe mode (recovery) sessions get no brand CSS.
 
 The token sits in Secret `authentik/authentik-ci-token`. Every Digger job that holds
 the cluster-admin kubeconfig can read it. That kubeconfig already reaches authentik's
@@ -341,7 +344,7 @@ and imports the settings object: the plan compares with the live values. `base_u
 is not set; the provider sends back the value it read. `impersonation_require_reason`
 is not part of the provider's PUT and keeps its value.
 
-The footer link is "Connection check: post-quantum key exchange" with the relative
+The footer link is "Post-quantum check: connection key exchange" with the relative
 href `/cdn-cgi/trace`: the API stores the list as given (`JSONField`, no URL check;
 the "web and email addresses" limit is the admin form's) and the flow page renders
 the href unchanged, so the link stays on the authentik hostname, where Cloudflare
@@ -351,7 +354,9 @@ answers it. No hostname in the code.
 
 On the login page (every flow page) the footer link shows as a green ribbon across
 the top-right corner of the window, with the label "Post-quantum check". The link
-text "Connection check: post-quantum key exchange" stays its accessible name.
+text "Post-quantum check: connection key exchange" stays its accessible name and
+starts with the visible label, so voice control finds it (WCAG 2.5.3). In
+right-to-left languages the ribbon can cover the language selector; accepted.
 "Powered by authentik" stays in the footer, alone and centred. The CSS is in
 `stacks/identity/brand.css`, set as `branding_custom_css` of the default brand.
 
@@ -399,7 +404,8 @@ keep their values.
   `authentik_brand.default` (`branding_custom_css` only).
 
 With the rest already applied, the pull request that adds the ribbon plans 0 to add,
-1 to import, 1 to change: `authentik_brand.default`, `branding_custom_css` only.
+1 to import, 2 to change: `authentik_brand.default` (`branding_custom_css` only) and
+`authentik_system_settings.this` (the footer link's `name` only).
 
 Any other changed attribute on the imports means the live value differs from
 authentik's default: a stop. Set the attribute to the live value, or decide to change
