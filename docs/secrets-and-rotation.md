@@ -154,8 +154,8 @@ first `stacks/platform` apply.
 | `ARM1_SSH_USER`             | identifier | `arm-1.vars`: `ARM1_CI_USER`, default `ubuntu`           |
 | `ARM1_SSH_HOST_KEY`         | identifier | arm-1's `/etc/ssh/ssh_host_ed25519_key.pub`, pinned      |
 
-The host key is read over the owner's own SSH session on port 22, not through the
-tunnel, and stored without its comment. `push` shows its fingerprint and sets nothing
+The host key is read over the owner's own SSH session, not through the
+CI tunnel, and stored without its comment. `push` shows its fingerprint and sets nothing
 until the owner confirms that it matches the VM console. A step passes the service
 token to cloudflared as `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`;
 `scripts/arm1-ssh.sh` exports it to `ssh` (and so to cloudflared) only, and takes the

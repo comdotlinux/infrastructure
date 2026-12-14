@@ -264,7 +264,7 @@ tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.
   cloudflared does this check before it hands a request to an `ssh://` or `tcp://`
   origin (cloudflared 2026.12.0, `proxy/proxy.go`). Its state stays local and
   encrypted.
-- `vm-env.sh` (laptop, over the owner's own SSH session on port 22; the owner's account
+- `vm-env.sh` (laptop, over the owner's own SSH session (`ARM1_SSH`, through Access); the owner's account
   needs `sudo` without a password): installs cloudflared on arm-1 as the systemd
   service `cloudflared-arm-1.service` and installs the CI key.
 - `github-env.sh` (laptop): creates the CI key pair and sends the CI values to the
@@ -350,7 +350,7 @@ holds the CI key and the service token is root on arm-1.
 
 The CI key line carries the options `from="127.0.0.1,::1",restrict` and ends with
 the comment `arm-1-ci-tunnel-key`. The key works only from loopback, that is through the tunnel (cloudflared connects to
-`localhost:22`), never on the public port 22. `restrict` turns off port, agent and X11
+`localhost:22`), never from outside. `restrict` turns off port, agent and X11
 forwarding and the PTY. The fixed comment `arm-1-ci-tunnel-key` marks the line:
 `ci-user` replaces only that line, `remove-ci-key` removes only that line.
 

@@ -1,8 +1,10 @@
 # Owner SSH through Cloudflare Access
 
-Status: built, not yet applied or used. The public port 22 is still open on both VMs;
-closing it is a later pull request. Everything here is laptop-only: Cloudflare is
-managed in `bootstrap/arm-1` and `bootstrap/micro-1`, which the pipeline never runs.
+Status: applied; owner SSH through Access was tested on both VMs on 2026-12-14. The
+pull request "Close public port 22" removes the public port 22 rule from the security
+list in `stacks/oci`; the port is closed once that pull request is applied. Everything
+else here is laptop-only: Cloudflare is managed in `bootstrap/arm-1` and
+`bootstrap/micro-1`, which the pipeline never runs.
 
 ## How it works
 
@@ -111,8 +113,8 @@ the tunnel.
    `micro-1-access`, from the vars files. Copy them into `~/.ssh/config` by hand.
 8. **Test** (the first run opens the browser for the passkey or PIN; the first connection asks
    to trust a host key under the new name: compare it with the VM's
-   `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`, which you can still run
-   over the public port 22):
+   `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`; with port 22 closed, run
+   it over a session that is already open or through the other path):
 
    ```sh
    ssh arm-1-access 'hostname; echo "$SSH_CONNECTION"'   # from 127.0.0.1
@@ -126,11 +128,21 @@ the tunnel.
    `micro-1.vars` `MICRO1_SSH=<user>@micro-1-access`. Check with `just arm1-status`
    for arm-1; for micro-1 the next `just micro1-deploy` uses it.
 
-Afterwards port 22 can be closed in a later pull request (the plan's step 7, part B).
+You may name the Host aliases freely; `ARM1_SSH` and `MICRO1_SSH` must point at the
+alias you chose.
+
+Port 22 is closed by the pull request "Close public port 22" (the plan's step 7,
+part B).
+
+## First login of the day
+
+Run `cloudflared access login https://<ssh hostname>` before `ssh`. Without it, the
+first `ssh` of a session can time out during the banner exchange while the browser
+login runs. With the 24-hour session cached, `ssh` then connects at once.
 
 ## Break-glass
 
-For when the tunnel or Access is down after port 22 is closed. Needs the owner's OCI
+For when the tunnel or Access is down now that port 22 is closed. Needs the owner's OCI
 CLI session (`~/.local/bin/oci session authenticate`, profile `DEFAULT`) and
 `bootstrap.vars`; no state passphrase.
 

@@ -81,7 +81,7 @@ Service, and its `values.yaml` sets `service.spec.type: LoadBalancer`.
 
 The API server keeps its default bind address, `0.0.0.0`: pods reach it on the node
 address. Port 6443 stays closed to the internet by two layers: the OCI security list
-in `stacks/oci` allows only port 22 inbound, and the host firewall's INPUT REJECT. The
+in `stacks/oci` allows no inbound TCP, and the host firewall's INPUT REJECT. The
 tunnel reaches the API on `localhost:6443`.
 
 NodePorts and hostPorts: the layer that keeps them off the internet is the **OCI
