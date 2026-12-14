@@ -2,7 +2,9 @@
 
 Digger plans and applies the stacks under `stacks/` through pull requests. The
 Digger backend runs on micro-1 (`bootstrap/micro-1`); GitHub Actions hosted runners
-run `tofu plan` and `tofu apply`. Status: written, not yet run.
+run `tofu plan` and `tofu apply`. Status: a pull request was planned and applied
+through Digger on 2026-12-13, with no changes. What has run and what has not:
+[Tested live](#tested-live).
 
 ## Flow
 
@@ -26,9 +28,47 @@ run `tofu plan` and `tofu apply`. Status: written, not yet run.
 Digger settings (`digger.yml`): pull request locks, apply only when the pull request
 is mergeable and not diverged, no apply after merge, no draft pull requests.
 
-Plans run with `-concise`, so the public job log has no
+## Projects
+
+`digger.yml` has four projects, each with its own state key in the same bucket and the
+same state and plan encryption:
+
+- `oci` (`stacks/oci`): VMs, network, quotas, budget. Planned and applied.
+- `k3s` (`stacks/k3s`): k3s on arm-1 over SSH through the `arm-1-ci` tunnel
+  ([k3s.md](k3s.md)). Planned and applied through Digger on a pull request.
+- `platform` (`stacks/platform`): cert-manager, the CloudNativePG operator and the
+  Barman Cloud Plugin, with Helm over the k3s API ([platform.md](platform.md)).
+  `depends_on: [k3s]`. Planned and applied through Digger on a pull request.
+- `authentik` (`stacks/authentik`): authentik, its PostgreSQL cluster, backups and
+  public tunnel, with Helm and the kubernetes provider over the k3s API
+  ([authentik.md](authentik.md)). `depends_on: [platform]`. Not yet applied.
+
+Before the Digger step, the job installs `cloudflared` (release binary pinned by
+version and SHA-256, the same version as on arm-1) into `$RUNNER_TEMP/bin`, copies
+`scripts/arm1-ssh.sh` from the default branch's checkout (`.trusted`) next to it, and
+puts that directory on `PATH`. The Digger step gets `TF_VAR_kube_hostname` and the
+values `arm1-ssh.sh` reads, from the `ARM1_*` secrets; the service token under
+cloudflared's names `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`. The
+`ARM1_*` secrets are available to every Digger job, including the `oci` project's.
+For the `platform` and `authentik` projects only, a
+step before Digger runs `scripts/arm1-kube.sh` from `.trusted`: the k3s API on
+`127.0.0.1:6443` through the tunnel and `KUBE_CONFIG_PATH` for the helm and
+kubernetes providers
+([k3s.md](k3s.md#kubeconfig-for-later-stacks)).
+After the Digger step, `k3s install log` prints from `$RUNNER_TEMP/k3s-install.log`,
+if a k3s install ran, only the lines with the fixed prefixes of the install script
+and the k3s installer, never ssh or cloudflared messages. The job times out after 30
+minutes, counted from the approval; the plan and apply comments
+carry nothing from the install but one fixed line on failure
+([k3s.md](k3s.md#what-is-public)).
+
+Plans and applies run with `-concise`, so the public job log has no
 "Refreshing state... [id=...]" line per resource. Known exception: the plan comment
 shows the provider-computed `id` (an OCID) of each resource that the plan changes.
+The first apply ran without `-concise` and its log printed `Refreshing state` lines
+with resource OCIDs; the logs of that run were deleted and `-concise` was added to
+apply afterwards (`TF_CLI_ARGS_apply`). The `stacks/k3s` apply then ran with
+`-concise`: its log held no `Refreshing state` lines, no OCIDs and no hostnames.
 
 ## Guards, in order
 
@@ -43,7 +83,10 @@ fork check and no commenter permission check; these guards are ours:
    unless the job was requested by the repository owner (`$GITHUB_REPOSITORY_OWNER`),
    the pull request's head repository is this repository, and the spec's commit and
    branch are the pull request's current head SHA and head branch. Missing fields or
-   API errors also fail. The workflow file itself is read from the pull request
+   API errors also fail. For an allowed job it writes a summary onto the run page
+   (command, effect, project, pull request, commit, requester): read it before
+   approving, because GitHub's approval dialog shows none of this. Only an exact
+   `digger plan` is described as read-only. The workflow file itself is read from the pull request
    branch; only accounts with write access can create or change branches here, and
    merged branches are deleted automatically.
 2. **GitHub environment `production`** holds every secret and requires the owner's
@@ -58,8 +101,64 @@ fork check and no commenter permission check; these guards are ours:
    organisation named `dggr-def-<8 hex>`, and the CLI allows everything when that
    organisation has no policy. The script header shows how to find the name.
 5. **OIDC trust** in OCI: the token exchange only accepts GitHub tokens whose
-   subject is `repo:<owner>/<repo>:environment:production` and whose audience is
-   `oci-token-exchange`, and the session token lasts one hour.
+   subject is `<subject prefix>:environment:production` and whose audience is
+   `oci-token-exchange`, and the session token lasts one hour. The prefix is the
+   repository's `sub_claim_prefix` (variable `github_oidc_subject_prefix`); with
+   GitHub's immutable subjects it carries the owner and repository ids.
+6. **Approval timeout**: GitHub keeps a run waiting for approval for up to 30 days,
+   but the guard job checked the pull request head only when the run started.
+   - **Watcher** (job `approval-watcher` in `digger_workflow.yml`,
+     `scripts/approval-watcher.sh` from the default branch): starts after the guard,
+     next to `digger-job`, with only `actions: write` and `contents: read`, no
+     environment and no secrets. Every 60 seconds it reads
+     `GET /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments` ("Get all
+     deployment environments for a workflow run that are waiting for protection
+     rules to pass. Anyone with read access to the repository can use this
+     endpoint."). Once the list is empty (approved, rejected, or the job skipped)
+     it exits; an empty first answer is checked once more a minute later, in case
+     GitHub had not yet registered the approval. If the approval is still pending 60 minutes after the watcher
+     started, it cancels the run and prints `cancelled run <id>, waiting <n> min`. An
+     API error cancels nothing; it asks again on the next tick, and if the state is
+     still unknown after the hour the job fails without cancelling. The hour counts
+     from the watcher's start: each run attempt has its own watcher, and in that
+     attempt the guard has just re-checked the pull request head.
+   - While the watcher runs, the run should list as `in_progress`, not `waiting`
+     (not observed yet), so the scheduled net below sees it only once the watcher
+     has ended. The watcher ends within about two minutes of the approval. Digger's commit statuses come from `digger-job`,
+     not from the watcher. A cancelled run shows as cancelled, and `digger-job`
+     never starts. A failed watcher marks the run failed even if `digger-job`
+     succeeded. The workflow has no `concurrency` group, so the watcher holds
+     nothing back. `timeout-minutes: 70` on the watcher covers the hour;
+     `timeout-minutes: 30` on `digger-job` counts only from its approval.
+   - Cost: none. GitHub's billing page lists "Standard GitHub-hosted runners in
+     public repositories" as usage that "remains free".
+   - Digger dispatches the workflow on the pull request's branch, so a pull request
+     opened before the watcher reached `main` runs the old workflow, without a
+     watcher, until it is rebased or merged with `main`.
+   - "Re-run failed jobs" on a cancelled run re-runs `digger-job` but not the
+     watcher, which succeeded; the scheduled workflow below still covers that run.
+   - **Scheduled second net** (`.github/workflows/approval-timeout.yml`,
+     `scripts/approval-timeout.sh`): every 15 minutes it cancels Digger runs in
+     status `waiting` created more than 60 minutes ago. It re-reads each run just
+     before the cancel and skips it unless it is still `waiting`; a small window
+     remains in which a run approved at that moment is cancelled. GitHub has not
+     fired its schedule once so far; started by hand it works. GitHub disables
+     scheduled workflows in a public repository after 60 days without repository
+     activity.
+   - Either way the run is cancelled; a token cannot reject a review. After a
+     cancel, comment `digger plan` or `digger apply` again. A cancelled run may
+     leave the pull request's Digger lock held (not observed yet); to release it,
+     comment `digger unlock` on that pull request or close it.
+   - Watcher: run on 2026-12-13. A run left without approval was cancelled after
+     60 minutes; in approved runs the watcher job ended with success. Also tested
+     with stubs (`scripts/approval-watcher.test.sh`).
+
+The backend hostname must be in a Cloudflare zone with **Bot Fight Mode off**. With
+it on, Cloudflare answers the Digger CLI on the GitHub runner with 403 before the
+request reaches the tunnel, and the free plan has no exception per hostname. To move
+the hostname: change the zone id and hostname in `micro-1.vars`, apply
+`bootstrap/micro-1`, run `vm-env.sh set-hostname`, then change the webhook and
+callback URLs in the GitHub App's settings.
 
 Also: `ci.yml` runs on `pull_request` without secrets, so fork pull requests get lint
 and a secret scan only.
@@ -74,8 +173,8 @@ Digger CLI treats a 404 on the policy path as "no policy" and allows the job.
 
 ## Create the GitHub App
 
-Not yet run. About five minutes, from the laptop, in the repository root, once the
-backend runs on micro-1. Replace `digger.example.org` with the real hostname.
+Run on 2026-12-13. About five minutes, from the laptop, in the repository root,
+once the backend runs on micro-1. Replace `digger.example.org` with the real hostname.
 
 1. Route the setup paths through the tunnel:
    `bootstrap/micro-1/run.sh apply -var enable_github_app_setup=true`
@@ -133,18 +232,64 @@ box before step 4:
   `https://digger.example.org/github/webhook`, callback `/github/callback`, redirect
   `/github/exchange-code`.
 
-## Not yet tested live
+## Tested live
 
-- The GitHub App procedure above, `vm-env.sh prepare-app`, `set-app` and
-  `install-policy` (tested offline with stubs: `bootstrap/micro-1/vm-env.test.sh`),
-  and the `DIGGER_APP_BOT` check of the guard against a real run.
-- No Digger job has run: the guard job, spec masking, OIDC login and plan comment
-  have only run offline (`scripts/digger-guard.test.sh`) or not at all.
-- The OIDC token exchange and S3 access to the state bucket from a runner.
-- The OPA access policy on the backend; micro-1 is not yet applied.
-- The guard test with dummy secrets (a fork pull request and an outside commenter).
-  Its result will be recorded here.
-- The least-privilege OCI access of the CI service user (applied, not exercised): it
-  can read and update the resources of `stacks/oci` and cannot create or delete
-  them; it can manage secrets only in the one vault, with its one key; it cannot
-  hold API keys, auth tokens or passwords.
+Run on 2026-12-13:
+
+- The GitHub App procedure above: App created and installed, webhooks reach the
+  Digger backend through the tunnel, setup paths closed again (403).
+- Guard test, before any secret was in the `production` environment:
+  - The owner's comment on the owner's pull request passes the guard and waits for
+    approval.
+  - A comment by a user without write access is refused by the guard (requester
+    check); the Digger job is skipped.
+  - That user's comment on a fork pull request is refused.
+  - The owner's comment on a fork pull request is refused (fork check).
+- Finding: the Digger backend starts the workflow for anyone, outsiders and forks
+  included; Digger cannot enforce owner-only. Only the guard job and the
+  `production` approval stop such runs. An outsider's comment can also take the
+  pull request lock; `digger unlock` by the owner releases it.
+- `github-env.sh push`: 13 secrets in the `production` environment.
+- OIDC login from the workflow to OCI. The repository uses GitHub's immutable OIDC
+  subject format, and the OCI trust rule matches that subject.
+- OPA access policy installed on the backend (it needs `import rego.v1`); the owner
+  is allowed.
+- `digger plan` on a pull request: plan comment posted, no changes. The plan log
+  has no OCIDs and no IPs, and the job token is masked.
+- `digger apply` on that pull request after the owner's approval: "Apply complete!
+  Resources: 0 added, 0 changed, 0 destroyed." The pull request was then merged.
+- Finding: the backend hostname must be in a zone with Bot Fight Mode off (see
+  above).
+- `stacks/k3s` planned and applied through Digger on a pull request, which was then
+  merged ([k3s.md](k3s.md#tested)). `scripts/arm1-ssh.sh` reached arm-1 from the
+  GitHub-hosted runner through the tunnel. The apply log held no OCIDs, no hostnames
+  and no `Refreshing state` lines, so `-concise` on apply and the install-log filter
+  have run on a real apply.
+- The guard's run summary was shown on the run page.
+- The approval timeout, started by hand: it cancelled a run that had waited 87
+  minutes and left a 10-minute-old one alone. Runs held for approval list as
+  `waiting`, and the workflow token can cancel them.
+- Finding: Digger dispatches the workflow on the pull request's branch, so the
+  workflow file comes from the pull request head. Scripts that run with secrets come
+  from the trusted checkout of the default branch; stack files come from the pull
+  request head.
+- The approval watcher: a run left without approval was cancelled after 60 minutes;
+  in approved runs the watcher job ended with success.
+- `stacks/platform` planned and applied through Digger, with `scripts/arm1-kube.sh`
+  opening the k3s API; its first plan failed closed on the kubeconfig layout check
+  until the layout was corrected ([platform.md](platform.md#tested)). The logs held
+  no OCID, hostname, key material or kubeconfig field.
+
+Not yet tested live:
+
+- The OPA access policy refusing a non-owner: the guard stops them first.
+- The approval timeout's schedule: no scheduled run in about 5 hours after the
+  merge. Unknown: whether a cancelled run leaves the Digger lock held.
+- `github-env.sh rotate-*`.
+- `stacks/k3s`: an upgrade by version bump and workloads in the cluster
+  ([k3s.md](k3s.md#not-yet-tested)).
+- `stacks/platform`: a chart upgrade, a database cluster, backups
+  ([platform.md](platform.md#not-yet-tested)).
+- The least-privilege OCI access of the CI service user beyond plan and apply: that
+  it cannot create or delete the resources of `stacks/oci`, manage secrets outside
+  the one vault or named `authentik-*`, or hold API keys, auth tokens or passwords.
