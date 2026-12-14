@@ -41,7 +41,8 @@ same state and plan encryption:
   `depends_on: [k3s]`. Planned and applied through Digger on a pull request.
 - `authentik` (`stacks/authentik`): authentik, its PostgreSQL cluster, backups and
   public tunnel, with Helm and the kubernetes provider over the k3s API
-  ([authentik.md](authentik.md)). `depends_on: [platform]`. Not yet applied.
+  ([authentik.md](authentik.md)). `depends_on: [platform]`. Planned and applied through
+  Digger on pull requests (#30, #32).
 
 Before the Digger step, the job installs `cloudflared` (release binary pinned by
 version and SHA-256, the same version as on arm-1) into `$RUNNER_TEMP/bin`, copies

@@ -4,7 +4,8 @@
 PostgreSQL 18 cluster with backups to Oracle Object Storage, and publishes its login
 page through a Cloudflare tunnel. Status: applied through Digger on a pull request
 (2026-12-14) with the tunnel off; checks and first login through a port-forward done
-(2026-12-14); a second pull request turns the tunnel on; outside checks not yet done.
+(2026-12-14); a second pull request (#32) turned the tunnel on, applied the same day;
+outside checks passed (2026-12-14).
 
 ## What it creates
 
@@ -185,6 +186,24 @@ No Cloudflare Access in front: the login page is public, authentik authenticates
 Fight Mode is off in the zone of the tunnels, so server-to-server OIDC calls in step 6
 are not challenged.
 
+### Post-quantum
+
+Checked on 2026-12-14:
+
+- Tunnel, cloudflared to Cloudflare's edge: the cloudflared log shows
+  `post-quantum:true` and `Tunnel connection curve preferences: [X25519MLKEM768
+  CurveID(65074)]` for all 4 connections. `--post-quantum` is strict: no fallback to a
+  classical key exchange.
+- Visitor to Cloudflare's edge: `openssl s_client -groups X25519MLKEM768` negotiated
+  TLSv1.3 with group `X25519MLKEM768`. The certificate signature is ECDSA P-256: the
+  web PKI has no post-quantum certificates yet, so only the key exchange is
+  post-quantum.
+- Anyone can check their own connection at `https://auth.example.org/cdn-cgi/trace`:
+  `kex=X25519MLKEM768` for a post-quantum capable client, `kex=X25519` for a client
+  limited to classical key exchange.
+- cloudflared to authentik, inside the node: plain HTTP, reachable from the
+  cloudflared pods only ([Network policies](#network-policies)).
+
 ## Network policies
 
 k3s enforces NetworkPolicy with its embedded controller; `stacks/k3s` does not
@@ -226,8 +245,8 @@ error), the pods would be ready with the initial setup open.
    completed, objects are in the bucket, pods run, no Service other than `ClusterIP`.
    Done 2026-12-14: `Cluster` healthy, `ContinuousArchiving` and `LastBackupSucceeded`
    true, two backups completed with Barman backup IDs, no Service other than
-   `ClusterIP`. The bucket was not listed directly: its objects are inferred from
-   those completed `barman-cloud` backups.
+   `ClusterIP`. A read-only OCI check listed the bucket `authentik-backups` at about
+   24 MB (2026-12-14), so the objects are there.
 4. Through a port-forward, from the laptop only (both ends on loopback):
 
    ```sh
@@ -244,8 +263,11 @@ error), the pods would be ready with the initial setup open.
    with "Request has been denied." and a link to the root URL; `akadmin` logged in;
    TOTP enrolled.
 5. A second pull request sets the default of `tunnel_enabled` to `true`; Digger plans
-   and applies it, cloudflared starts. That pull request is open; not yet applied. Then the outside checks of
-   [After the first login](#authentik-login-and-recovery), step 2.
+   and applies it, cloudflared starts. Then the outside checks of
+   [After the first login](#authentik-login-and-recovery), step 2. Done 2026-12-14
+   (pull request #32): cloudflared runs with 1 replica and 4 tunnel connections over
+   QUIC; the outside checks passed (see there); still no Service other than
+   `ClusterIP`.
 
 The initial-setup flow is closed twice over in authentik 2026.11.0 source (its docs
 do not say): the setup view redirects away once `Setup` is set, which the bootstrap
@@ -291,6 +313,12 @@ Every command that runs on arm-1 goes over the owner's SSH session with
   2. From outside, open `https://auth.example.org/if/flow/initial-setup/`: it must
      refuse (a message pointing to the root URL, no password form). Then open
      `https://auth.example.org/`: it must show the login page, not the setup.
+     Done 2026-12-14: `/` returns 302 to
+     `/flows/-/default/authentication/?next=/`. `/if/flow/initial-setup/` loads the
+     page shell, but the flow executor API
+     `/api/v3/flows/executor/initial-setup/` answers with the component
+     `ak-stage-access-denied`: no password form. The owner logged in as `akadmin`
+     over the public hostname with TOTP.
   3. Keep `authentik-bootstrap`: the pods need it to start, and it is not used once
      setup is done (see [Configuration](#configuration)).
 - Locked out: authentik's recovery key, a one-time login link for a user
@@ -465,15 +493,12 @@ Vault copy.
 
 ## Not yet tested
 
-- Anything against the cluster: the plan, the apply, the pods, the policies.
-- Backups and WAL archiving against Oracle: path-style through `AWS_ENDPOINT_URL_S3`,
-  the checksum settings, the region from the Secret; the WAL volume per day; a
-  restore.
+- A restore from the bucket ([Disaster recovery](#disaster-recovery)) and the WAL
+  volume per day. Backups and WAL archiving to Oracle work
+  (`ContinuousArchiving` and `LastBackupSucceeded` true, 2026-12-14).
 - `verify-full` against CloudNativePG's server certificate.
 - authentik 2026.11 on Kubernetes 1.37; the bootstrap hash accepted by authentik
   (checked against Django 5.2.20 offline only).
-- cloudflared with a read-only root file system, its `/ready` probe, and
-  `--post-quantum` in the pod.
 - That the policies leave the operator, the plugin and the probes working.
 - That the bootstrap is applied before the first request reaches a server process:
   gunicorn's first worker applies it at start-up, and the tunnel starts only after the
@@ -490,8 +515,6 @@ Vault copy.
   checked by rendering the chart only. Namespace `authentik` enforces Pod Security
   `baseline` and warns on `restricted`.
 - The request estimate and alarm 3.
-- That the initial-setup flow refuses from outside after the first start (step 2 of
-  the first login checks it).
 - Versioning with Barman Cloud through Oracle's S3 API: deletes leave delete markers,
   listings hide them; the undelete commands in
   [bootstrap.md](bootstrap.md#recovering-deleted-backup-objects).
