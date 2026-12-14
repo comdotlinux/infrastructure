@@ -21,12 +21,16 @@
 #        bootstrap/arm-1/vm-env.sh identity-secrets  asks for the Google client and the
 #                                                  authentik API token; Vault copies, then
 #                                                  namespace oidc-demo and the step 6 Secrets
+#        bootstrap/arm-1/vm-env.sh identity-sources-secrets  asks for the GitHub OAuth app
+#                                                  and the Apple Services ID, Team ID, Key ID
+#                                                  and .p8 file path; Vault copies, then the
+#                                                  Secrets authentik-github and authentik-apple
 #        bootstrap/arm-1/vm-env.sh check           Secrets against their Vault copies,
 #                                                  by hash: match or mismatch per name
 #        bootstrap/arm-1/vm-env.sh status          service, CI key, sshd user limits,
 #                                                  names of the authentik Secrets
 #
-# authentik-secrets, restore-secrets, identity-secrets and check use the owner's OCI CLI session
+# authentik-secrets, restore-secrets, identity-secrets, identity-sources-secrets and check use the owner's OCI CLI session
 # (~/.local/bin/oci, profile DEFAULT, `oci session authenticate`) for the Oracle Vault
 # from bootstrap/state.
 #
@@ -90,11 +94,20 @@ authentik-google-client-secret authentik authentik-google Opaque client_secret t
 authentik-ci-api-token authentik authentik-ci-token Opaque token typed
 authentik-oidc-demo-client-secret oidc-demo oidc-demo Opaque OIDC_CLIENT_SECRET once
 authentik-oidc-demo-root-url oidc-demo oidc-demo Opaque OIDC_ROOT_URL state'
-declare -A ns_of secret_of type_of key_of source_of
+# The GitHub and Apple sources (identity-sources-secrets), read by stacks/identity. The
+# Apple private key is the .p8 file's PEM text; its path is typed, not the key.
+sources_items='authentik-github-client-id authentik authentik-github Opaque client_id typed
+authentik-github-client-secret authentik authentik-github Opaque client_secret typed
+authentik-apple-client-id authentik authentik-apple Opaque client_id typed
+authentik-apple-team-id authentik authentik-apple Opaque team_id typed
+authentik-apple-key-id authentik authentik-apple Opaque key_id typed
+authentik-apple-private-key authentik authentik-apple Opaque private_key typed'
+declare -A ns_of secret_of type_of key_of source_of made_by
 item() { ns_of[$1]=$2 secret_of[$1]=$3 type_of[$1]=$4 key_of[$1]=$5 source_of[$1]=$6; }
-names=() identity_names=()
+names=() identity_names=() sources_names=()
 while read -r -a f; do names+=("${f[0]}") && item "${f[@]}"; done <<<"$vault_items"
-while read -r -a f; do identity_names+=("${f[0]}") && item "${f[@]}"; done <<<"$identity_items"
+while read -r -a f; do identity_names+=("${f[0]}") && item "${f[@]}" && made_by[${f[0]}]=identity-secrets; done <<<"$identity_items"
+while read -r -a f; do sources_names+=("${f[0]}") && item "${f[@]}" && made_by[${f[0]}]=identity-sources-secrets; done <<<"$sources_items"
 admin_pw=authentik-admin-password
 
 # The owner's OCI CLI with the session from `oci session authenticate`.
@@ -150,7 +163,8 @@ vault_put() {
     echo "Vault $name: created"
   fi
 }
-# valid <name> <value>: refuses empty values, malformed URLs and a Google client id of the wrong form before anything is written.
+# valid <name> <value>: refuses empty values and values of the wrong form before anything
+# is written. Messages never show the value.
 valid() {
   [[ -n $2 ]] || die "no value for $1"
   case $1 in
@@ -160,7 +174,51 @@ valid() {
     authentik-google-client-id)
       [[ $2 == *.apps.googleusercontent.com ]] || die "$1 does not end in .apps.googleusercontent.com (value not shown)"
       ;;
+    authentik-apple-client-id)
+      # A Services ID is a reverse-domain identifier; stacks/identity joins it with ";".
+      [[ $2 =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || die "$1 is not a Services ID like org.example.auth (value not shown)"
+      ;;
+    authentik-apple-team-id | authentik-apple-key-id)
+      [[ $2 =~ ^[A-Z0-9]{10}$ ]] || die "$1 is not 10 upper-case letters or digits (value not shown)"
+      ;;
+    authentik-apple-private-key)
+      [[ $2 == "-----BEGIN PRIVATE KEY-----"$'\n'*$'\n'"-----END PRIVATE KEY-----" ]] ||
+        die "$1 is not the PEM text of a .p8 file (value not shown)"
+      ;;
   esac
+}
+# read_typed <Vault name>...: each "typed" value into $val, from a prompt that does not
+# echo; Enter keeps the Vault copy. For authentik-apple-private-key the prompt asks for
+# the path of the .p8 file, and the file's text is the value.
+read_typed() {
+  local name v
+  for name in "$@"; do
+    [[ ${source_of[$name]} == typed ]] || continue
+    v=''
+    if [[ $name == authentik-apple-private-key ]]; then
+      IFS= read -r -p "$name: path of the .p8 file (Enter keeps the Vault copy): " v || true
+      if [[ $v == -----BEGIN* ]]; then
+        # Pasted key text: take the remaining lines off the tty so they never reach the shell or its history.
+        while IFS= read -rs -t 1 _; do :; done
+        die "$name: type the path of the .p8 file, not the key"
+      fi
+      v=${v#"${v%%[![:space:]]*}"} v=${v%"${v##*[![:space:]]}"}
+      v=${v#[\"\']} v=${v%[\"\']} v=${v/#\~/$HOME} # drag-and-drop adds quotes
+      if [[ -n $v ]]; then
+        [[ -f $v && -r $v ]] || die "$name: cannot read the file $v"
+        (($(stat -c %s -- "$v") <= 4096)) || die "$name: $v is larger than 4096 bytes, not a .p8 file"
+        v=$(<"$v") v=${v//$'\r'/}
+      fi
+    else
+      IFS= read -rs -p "$name (not shown; Enter keeps the Vault copy): " v || true
+      echo >&2
+    fi
+    v=${v#"${v%%[![:space:]]*}"} v=${v%"${v##*[![:space:]]}"} # a pasted value often carries spaces or a newline
+    if [[ -z $v && -n $(vault_id "$name") ]]; then
+      v=$(vault_get "$name") || die "cannot read the Vault copy $name"
+    fi
+    val[$name]=$v
+  done
 }
 # vm_write <Vault name>...: their values in $val as "<namespace> <Secret> <type>
 # <source> <key> <base64>" lines, for $write_script on arm-1.
@@ -435,17 +493,7 @@ print("pbkdf2_sha256$1000000$" + salt + "$" + digest)')
     # authentik/authentik-google, authentik/authentik-ci-token and oidc-demo/oidc-demo.
     vault_open
     declare -A val
-    for name in "${identity_names[@]}"; do
-      [[ ${source_of[$name]} == typed ]] || continue
-      v=''
-      IFS= read -rs -p "$name (not shown; Enter keeps the Vault copy): " v || true
-      echo >&2
-      v=${v#"${v%%[![:space:]]*}"} v=${v%"${v##*[![:space:]]}"} # a pasted value often carries spaces or a newline
-      if [[ -z $v && -n $(vault_id "$name") ]]; then
-        v=$(vault_get "$name") || die "cannot read the Vault copy $name"
-      fi
-      val[$name]=$v
-    done
+    read_typed "${identity_names[@]}"
     name=authentik-oidc-demo-client-secret
     if [[ -n $(vault_id "$name") ]]; then
       val[$name]=$(vault_get "$name") || die "cannot read the Vault copy $name"
@@ -455,11 +503,23 @@ print("pbkdf2_sha256$1000000$" + salt + "$" + digest)')
     [[ ${TF_VAR_oidc_demo_hostname:-} =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] ||
       die "TF_VAR_oidc_demo_hostname in arm-1.vars is not a hostname"
     val[authentik-oidc-demo-root-url]="https://$TF_VAR_oidc_demo_hostname"
-    unset v
     for name in "${identity_names[@]}"; do valid "$name" "${val[$name]:-}"; done
     vm_write "${identity_names[@]}" | remote "$write_script" check-only
     for name in "${identity_names[@]}"; do vault_put "$name" "${val[$name]}"; done
     vm_write "${identity_names[@]}" | remote "$write_script"
+    ;;
+  identity-sources-secrets)
+    # The GitHub OAuth app and the Apple Services ID with its key, for the sources of
+    # stacks/identity: typed at prompts (Enter keeps the Vault copy); the Apple private
+    # key from the .p8 file whose path is typed. Vault copies first, then the Secrets
+    # authentik/authentik-github and authentik/authentik-apple.
+    vault_open
+    declare -A val
+    read_typed "${sources_names[@]}"
+    for name in "${sources_names[@]}"; do valid "$name" "${val[$name]:-}"; done
+    vm_write "${sources_names[@]}" | remote "$write_script" check-only
+    for name in "${sources_names[@]}"; do vault_put "$name" "${val[$name]}"; done
+    vm_write "${sources_names[@]}" | remote "$write_script"
     ;;
   restore-secrets)
     # Rebuild: every value from its Vault copy, nothing from OpenTofu state, no password.
@@ -485,15 +545,15 @@ print("pbkdf2_sha256$1000000$" + salt + "$" + digest)')
     echo "$ns/$name $key missing"
   fi
 done'
-    hashes=$(for name in "${names[@]}" "${identity_names[@]}"; do
+    hashes=$(for name in "${names[@]}" "${identity_names[@]}" "${sources_names[@]}"; do
       echo "${ns_of[$name]} ${secret_of[$name]} ${key_of[$name]}"
     done | remote "$script")
     bad=0
-    for name in "${names[@]}" "${identity_names[@]}"; do
+    for name in "${names[@]}" "${identity_names[@]}" "${sources_names[@]}"; do
       vm=$(awk -v s="${ns_of[$name]}/${secret_of[$name]}" -v k="${key_of[$name]}" '$1 == s && $2 == k { print $3 }' <<<"$hashes")
-      if [[ " ${identity_names[*]} " == *" $name "* && -z $(vault_id "$name") && $vm == missing ]]; then
-        # Before the first identity-secrets run: not an error.
-        echo "$name: not yet made (identity-secrets)"
+      if [[ -n ${made_by[$name]:-} && -z $(vault_id "$name") && $vm == missing ]]; then
+        # Before the first identity-secrets or identity-sources-secrets run: not an error.
+        echo "$name: not yet made (${made_by[$name]})"
         continue
       elif [[ -z $(vault_id "$name") ]]; then
         result="no Vault copy"
@@ -556,5 +616,5 @@ echo "sshd user limits:"; sshd -T 2>/dev/null | grep -iE "^(allowusers|allowgrou
 echo "Secrets in namespace authentik (names only):"; k3s kubectl -n authentik get secrets -o name 2>/dev/null || echo "  none"'
     remote "$script" "$ci_user" "$marker"
     ;;
-  *) die "usage: $0 cloudflared | ci-user | remove-ci-key | authentik-secrets | identity-secrets | restore-secrets | check | status" ;;
+  *) die "usage: $0 cloudflared | ci-user | remove-ci-key | authentik-secrets | identity-secrets | identity-sources-secrets | restore-secrets | check | status" ;;
 esac

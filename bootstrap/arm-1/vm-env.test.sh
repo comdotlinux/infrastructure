@@ -451,6 +451,8 @@ check 0 "check, all match" check
 grep -qx 'authentik-admin-password: Vault only; matches the bootstrap hash' "$tmp/out" ||
   fail "check: akadmin password not compared with the hash"
 [[ $(grep -c ': not yet made (identity-secrets)$' "$tmp/out") == 5 ]] || fail "check: step 6 values not reported as not yet made"
+[[ $(grep -c ': not yet made (identity-sources-secrets)$' "$tmp/out") == 6 ]] ||
+  fail "check: GitHub and Apple values not reported as not yet made"
 grep -qE '[0-9a-f]{64}' "$tmp/out" && fail "check printed a hash"
 no_secret_value "check"
 # The owner changed the akadmin password in authentik and wrote a new Vault version.
@@ -647,6 +649,147 @@ export FAKE_AK_TOKEN
 check 0 "check, both sets match" check
 [[ $(grep -c ': match$' "$tmp/out") == 14 ]] || fail "check: not 14 matches: $(cat "$tmp/out")"
 printf '%s\n' "$vars" >"$tmp/conf/arm-1.vars"
+
+# identity-sources-secrets: five typed values and the path of the .p8 file; Vault copies
+# first, then the Secrets authentik-github and authentik-apple.
+ghid=Ov23lifakeclientid0001 ghsecret=fake-github-client-secret-0123456789
+apple_id=org.example.auth team_id=ABCDE12345 key_id=FGHIJ67890
+p8_body=MIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgfakefakefakefake
+# Separate lines, so the secret scan sees no key block in this file.
+pem_begin='-----BEGIN PRIVATE KEY-----'
+pem_end='-----END PRIVATE KEY-----'
+printf -- '%s\n%s\n%s\n' "$pem_begin" "$p8_body" "$pem_end" >"$tmp/AuthKey.p8"
+p8=$(<"$tmp/AuthKey.p8")
+printf -- 'not a key\n' >"$tmp/not-a-key.p8"
+sources_in() { # file ghid ghsecret apple_id team_id key_id p8-path: the six answers
+  local f=$1
+  shift
+  printf '%s\n' "$@" >"$f"
+}
+sources_in "$tmp/sources-in" "$ghid" "$ghsecret" "$apple_id" "$team_id" "$key_id" "$tmp/AuthKey.p8"
+sources_items=$(sed -n "/^sources_items='/,/'\$/p" "$here/vm-env.sh" | sed "s/^sources_items='//; s/'\$//")
+[[ $(grep -c . <<<"$sources_items") == 6 ]] || fail "expected 6 sources items, got: $sources_items"
+no_sources_value() { # name [value]: no GitHub or Apple secret, plain or base64, in an argument list or the output
+  local v w
+  for v in "$ghsecret" "$p8" "$p8_body" "${2:-}"; do
+    [[ -n $v ]] || continue
+    for w in "$v" "$(printf '%s' "$v" | base64 -w0)"; do
+      grep -qF -- "$w" "$log"/*.args && fail "$1: a source value appeared in an argument list"
+      grep -qF -- "$w" "$tmp/out" && fail "$1: a source value was printed"
+    done
+  done
+  return 0
+}
+sources_same_as_vault() { # name
+  local name ns secret key
+  while read -r name ns secret _ key _; do
+    [[ $(value "$secret" "$key" "$ns") == "$(vault "$name")" ]] || fail "$1: $ns/$secret/$key differs from Vault $name"
+  done <<<"$sources_items"
+}
+nothing_written() { # name
+  [[ -z $(ls "$FAKE_VAULT") && -z $(ls "$root/k8s/authentik/secret" 2>/dev/null) ]] || fail "$1: something was written"
+}
+
+reset
+new_vault
+check 1 "identity-sources-secrets, nothing typed, empty vault" identity-sources-secrets </dev/null
+grep -q 'no value for authentik-github-client-id' "$tmp/out" || fail "identity-sources-secrets: missing value not named"
+nothing_written "identity-sources-secrets without values"
+
+check 0 "identity-sources-secrets" identity-sources-secrets <"$tmp/sources-in"
+[[ $(value authentik-github client_id) == "$ghid" && $(value authentik-github client_secret) == "$ghsecret" ]] ||
+  fail "authentik-github Secret wrong"
+[[ $(value authentik-apple client_id) == "$apple_id" && $(value authentik-apple team_id) == "$team_id" &&
+  $(value authentik-apple key_id) == "$key_id" ]] || fail "authentik-apple Secret wrong"
+[[ $(value authentik-apple private_key) == "$p8" ]] || fail "Apple private key is not the .p8 file's text"
+sources_same_as_vault "identity-sources-secrets"
+while read -r name ns secret _ key _; do
+  [[ $(versions "$name") == 1 ]] || fail "Vault $name: not exactly one version"
+  [[ $(<"$FAKE_VAULT/$name/description") == "$secret/$key in namespace $ns on arm-1, bootstrap/arm-1/vm-env.sh" ]] ||
+    fail "Vault $name: description wrong"
+done <<<"$sources_items"
+[[ $(ls "$root/k8s/authentik/secret") == $'authentik-apple\nauthentik-github' ]] ||
+  fail "identity-sources-secrets wrote other Secrets in namespace authentik"
+[[ ! -e $log/restarts ]] || fail "identity-sources-secrets restarted cloudflared"
+no_sources_value "identity-sources-secrets"
+
+check 0 "identity-sources-secrets again, Enter keeps every value" identity-sources-secrets </dev/null
+sources_same_as_vault "identity-sources-secrets again"
+while read -r name _; do
+  [[ $(versions "$name") == 1 ]] || fail "Vault $name: a new version without a change"
+done <<<"$sources_items"
+no_sources_value "identity-sources-secrets again"
+
+printf '\n%s\n' "$ghsecret-rotated" >"$tmp/sources-secret"
+check 0 "identity-sources-secrets, new GitHub secret only" identity-sources-secrets <"$tmp/sources-secret"
+[[ $(versions authentik-github-client-secret) == 2 && $(value authentik-github client_secret) == "$ghsecret-rotated" ]] ||
+  fail "new GitHub secret is not a second Vault version and the Secret"
+[[ $(versions authentik-apple-private-key) == 1 && $(versions authentik-github-client-id) == 1 ]] ||
+  fail "other source values changed although only Enter was typed"
+no_sources_value "identity-sources-secrets, new secret" "$ghsecret-rotated"
+
+# This vault holds only the source values: check exits 1 for the authentik-secrets lines.
+check 1 "check, source values match" check
+grep -qx 'authentik-apple-private-key: match' "$tmp/out" || fail "check: Apple private key not compared"
+[[ $(grep -c ': match$' "$tmp/out") == 6 ]] || fail "check: not 6 source matches: $(cat "$tmp/out")"
+grep -qE '[0-9a-f]{64}' "$tmp/out" && fail "check printed a hash"
+no_sources_value "check, sources" "$ghsecret-rotated"
+
+# Vault copies present, arm-1 Secrets gone (a rebuilt VM): Enter six times rebuilds them.
+reset
+check 0 "identity-sources-secrets, Enter x6 on a rebuilt arm-1" identity-sources-secrets </dev/null
+sources_same_as_vault "identity-sources-secrets, rebuilt arm-1"
+[[ $(versions authentik-apple-private-key) == 1 && $(versions authentik-github-client-secret) == 2 ]] ||
+  fail "rebuild: a new Vault version"
+
+# Values of the wrong form are refused, with nothing written and no value shown.
+bad_source() { # name expected-message answers...
+  local name=$1 msg=$2
+  shift 2
+  reset
+  new_vault
+  sources_in "$tmp/sources-bad" "$@"
+  check 1 "identity-sources-secrets, $name" identity-sources-secrets <"$tmp/sources-bad"
+  grep -qF -- "$msg" "$tmp/out" || fail "$name: no reason given: $(tail -n 1 "$tmp/out")"
+  nothing_written "$name"
+  no_sources_value "$name"
+}
+bad_source "bad team id" "authentik-apple-team-id is not 10 upper-case letters or digits (value not shown)" \
+  "$ghid" "$ghsecret" "$apple_id" abcde12345 "$key_id" "$tmp/AuthKey.p8"
+grep -qF abcde12345 "$tmp/out" && fail "bad team id: the value was printed"
+bad_source "bad key id" "authentik-apple-key-id is not 10 upper-case letters or digits" \
+  "$ghid" "$ghsecret" "$apple_id" "$team_id" FGHIJ6789 "$tmp/AuthKey.p8"
+bad_source "Services ID with a semicolon" "authentik-apple-client-id is not a Services ID" \
+  "$ghid" "$ghsecret" "org.example.auth;X" "$team_id" "$key_id" "$tmp/AuthKey.p8"
+bad_source "not a .p8 file" "authentik-apple-private-key is not the PEM text of a .p8 file" \
+  "$ghid" "$ghsecret" "$apple_id" "$team_id" "$key_id" "$tmp/not-a-key.p8"
+bad_source "missing .p8 file" "authentik-apple-private-key: cannot read the file" \
+  "$ghid" "$ghsecret" "$apple_id" "$team_id" "$key_id" "$tmp/no-such.p8"
+
+# The .p8 path prompt: pasted key text is refused (and drained), CRLF is stripped, "~", quotes
+# and spaces are accepted, a file over 4096 bytes is refused.
+bad_source "pasted PEM text at the path prompt" "type the path of the .p8 file, not the key" \
+  "$ghid" "$ghsecret" "$apple_id" "$team_id" "$key_id" "$pem_begin" "$p8_body" "$pem_end"
+grep -qF "$p8_body" "$tmp/out" && fail "pasted PEM text: key material in the output"
+head -c 4097 /dev/zero | tr '\0' 'A' >"$tmp/big.p8"
+bad_source "a .p8 file over 4096 bytes" "is larger than 4096 bytes" \
+  "$ghid" "$ghsecret" "$apple_id" "$team_id" "$key_id" "$tmp/big.p8"
+printf -- '%s\r\n%s\r\n%s\r\n' "$pem_begin" "$p8_body" "$pem_end" >"$tmp/crlf.p8"
+p8_accepted() { # name path: the .p8 path as typed is accepted and the stored value is $p8
+  reset
+  new_vault
+  sources_in "$tmp/sources-p8" "$ghid" "$ghsecret" "$apple_id" "$team_id" "$key_id" "$2"
+  HOME=$tmp check 0 "identity-sources-secrets, $1" identity-sources-secrets <"$tmp/sources-p8"
+  [[ $(value authentik-apple private_key) == "$p8" ]] || fail "$1: Apple private key differs from the .p8 file's text"
+  [[ $(vault authentik-apple-private-key) == "$p8" ]] || fail "$1: Vault copy differs from the .p8 file's text"
+  no_sources_value "$1"
+}
+p8_accepted "CRLF .p8 file" "$tmp/crlf.p8"
+[[ $(value authentik-apple private_key) != *$'\r'* ]] || fail "CRLF .p8 file: a CR was stored"
+# shellcheck disable=SC2088 # the script under test must get a literal ~
+p8_accepted "path with ~" "~/AuthKey.p8"
+p8_accepted "path in double quotes" "\"$tmp/AuthKey.p8\""
+p8_accepted "path in single quotes with spaces" "  '$tmp/AuthKey.p8'  "
 
 check 1 "unknown subcommand" install
 
