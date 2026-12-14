@@ -200,12 +200,20 @@ jobs:
       # install-k3s.sh and of the k3s installer ([INFO], [WARN], [ERROR]: none of the
       # pinned install.sh messages names a host or address for a server install),
       # never ssh, cloudflared or sudo text, which can name the host, the team domain or
-      # the host key.
+      # the host key. The same for apparmor-profile.sh, whose lines start with
+      # `apparmor: `.
       - name: k3s install log
         if: always()
         run: |
           log="$RUNNER_TEMP/k3s-install.log"
-          if [[ ! -f $log ]]; then echo "no k3s install in this job"; exit 0; fi
-          grep -E '^(install-k3s: |firewall: |\[(INFO|WARN|ERROR)\] )' "$log" ||
-            echo "no line from install-k3s.sh: the SSH connection failed before it ran"
-          echo "Full output of the script: /var/log/k3s-install.log on arm-1. ssh and cloudflared messages are not shown."
+          if [[ ! -f $log ]]; then echo "no k3s install in this job"; else
+            grep -E '^(install-k3s: |firewall: |\[(INFO|WARN|ERROR)\] )' "$log" ||
+              echo "no line from install-k3s.sh: the SSH connection failed before it ran"
+            echo "Full output of the script: /var/log/k3s-install.log on arm-1. ssh and cloudflared messages are not shown."
+          fi
+          log="$RUNNER_TEMP/k3s-apparmor.log"
+          if [[ ! -f $log ]]; then echo "no AppArmor profile change in this job"; else
+            grep -E '^apparmor: ' "$log" ||
+              echo "no line from apparmor-profile.sh: the SSH connection failed before it ran"
+            echo "Full output of the script: /var/log/k3s-apparmor.log on arm-1. ssh and cloudflared messages are not shown."
+          fi
