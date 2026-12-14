@@ -111,6 +111,23 @@ jobs:
       - name: Mask spec credentials
         run: .trusted/scripts/digger-mask.sh
 
+      # The job's project directory (spec .job.projectDir, the `dir` of digger.yml)
+      # without a leading ./ or trailing /. The steps below key on it, not on the
+      # project name. Read from the event file, not from env. Fails unless the
+      # result is a plain stacks/<name> or bootstrap/<name> path (also blocks
+      # newlines in the GITHUB_OUTPUT line).
+      - name: Project directory
+        id: project
+        run: |
+          dir=$(jq -er '.inputs.spec | fromjson | .job.projectDir | strings' "$GITHUB_EVENT_PATH")
+          dir=${dir#./}
+          dir=${dir%/}
+          if [[ ! $dir =~ ^(stacks|bootstrap)/[a-z0-9-]+$ ]]; then
+            echo "::error::unexpected projectDir in the Digger spec"
+            exit 1
+          fi
+          echo "dir=$dir" >>"$GITHUB_OUTPUT"
+
       - name: OCI login (GitHub OIDC to session token)
         run: .trusted/scripts/oci-oidc-login.sh
         env:
@@ -120,11 +137,11 @@ jobs:
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_REGION: ${{ secrets.OCI_REGION }}
 
-      # Only for the oci project: refuses while a break-glass SSH rule is on the
+      # Only for stacks/oci: refuses while a break-glass SSH rule is on the
       # security list, whose plan would show its address in the public comment
       # (scripts/break-glass-guard.sh from the default branch; docs/ssh-access.md).
       - name: No break-glass rule on the security list (stacks/oci)
-        if: fromJSON(inputs.spec).job.projectName == 'oci'
+        if: steps.project.outputs.dir == 'stacks/oci' || fromJSON(inputs.spec).job.projectName == 'oci'
         run: |
           if [[ ! -f .trusted/scripts/break-glass-guard.sh ]]; then
             echo "::error::scripts/break-glass-guard.sh is not on the default branch"
@@ -151,12 +168,12 @@ jobs:
           install -m 755 .trusted/scripts/arm1-ssh.sh "$bin/arm1-ssh.sh"
           echo "$bin" >>"$GITHUB_PATH"
 
-      # Only for the platform and authentik projects: the Kubernetes API on
+      # Only for stacks/platform and stacks/authentik: the Kubernetes API on
       # 127.0.0.1:6443 through the tunnel, and KUBE_CONFIG_PATH for the helm and
       # kubernetes providers (scripts/arm1-kube.sh from the default branch). The
       # kubeconfig stays in a file under $RUNNER_TEMP.
       - name: Kubernetes API for stacks/platform and stacks/authentik
-        if: fromJSON(inputs.spec).job.projectName == 'platform' || fromJSON(inputs.spec).job.projectName == 'authentik'
+        if: steps.project.outputs.dir == 'stacks/platform' || steps.project.outputs.dir == 'stacks/authentik'
         run: |
           if [[ ! -f .trusted/scripts/arm1-kube.sh ]]; then
             echo "::error::scripts/arm1-kube.sh is not on the default branch"
@@ -201,14 +218,17 @@ jobs:
           TF_VAR_arm_availability_domain: ${{ secrets.ARM_AVAILABILITY_DOMAIN }}
           TF_VAR_micro_availability_domain: ${{ secrets.MICRO_AVAILABILITY_DOMAIN }}
           TF_VAR_budget_alert_email: ${{ secrets.BUDGET_ALERT_EMAIL }}
-          # stacks/k3s: TF_VAR_kube_hostname (sensitive) and what arm1-ssh.sh reads.
-          TF_VAR_kube_hostname: ${{ secrets.ARM1_KUBE_HOSTNAME }}
-          ARM1_SSH_HOSTNAME: ${{ secrets.ARM1_SSH_HOSTNAME }}
-          ARM1_SSH_USER: ${{ secrets.ARM1_SSH_USER }}
-          ARM1_SSH_HOST_KEY: ${{ secrets.ARM1_SSH_HOST_KEY }}
-          ARM1_SSH_PRIVATE_KEY: ${{ secrets.ARM1_SSH_PRIVATE_KEY }}
-          TUNNEL_SERVICE_TOKEN_ID: ${{ secrets.ARM1_ACCESS_CLIENT_ID }}
-          TUNNEL_SERVICE_TOKEN_SECRET: ${{ secrets.ARM1_ACCESS_CLIENT_SECRET }}
+          # stacks/k3s only: TF_VAR_kube_hostname (sensitive) and what arm1-ssh.sh
+          # reads. Empty for every other project, so the SSH key and the Access
+          # service token never reach the stacks/oci job. stacks/platform and
+          # stacks/authentik get them in the Kubernetes API step above only.
+          TF_VAR_kube_hostname: ${{ steps.project.outputs.dir == 'stacks/k3s' && secrets.ARM1_KUBE_HOSTNAME || '' }}
+          ARM1_SSH_HOSTNAME: ${{ steps.project.outputs.dir == 'stacks/k3s' && secrets.ARM1_SSH_HOSTNAME || '' }}
+          ARM1_SSH_USER: ${{ steps.project.outputs.dir == 'stacks/k3s' && secrets.ARM1_SSH_USER || '' }}
+          ARM1_SSH_HOST_KEY: ${{ steps.project.outputs.dir == 'stacks/k3s' && secrets.ARM1_SSH_HOST_KEY || '' }}
+          ARM1_SSH_PRIVATE_KEY: ${{ steps.project.outputs.dir == 'stacks/k3s' && secrets.ARM1_SSH_PRIVATE_KEY || '' }}
+          TUNNEL_SERVICE_TOKEN_ID: ${{ steps.project.outputs.dir == 'stacks/k3s' && secrets.ARM1_ACCESS_CLIENT_ID || '' }}
+          TUNNEL_SERVICE_TOKEN_SECRET: ${{ steps.project.outputs.dir == 'stacks/k3s' && secrets.ARM1_ACCESS_CLIENT_SECRET || '' }}
 
       # What the k3s install printed (stacks/k3s keeps it out of the public plan and
       # apply comment). This log is public: only lines with the fixed prefixes of

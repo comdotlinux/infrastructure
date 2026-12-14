@@ -62,7 +62,6 @@ resource "oci_core_subnet" "public" {
 
 resource "oci_core_instance" "arm_1" {
   #checkov:skip=CKV_OCI_4:Mirrors the live instance; enabling needs a stop/start, owner decides after import
-  #checkov:skip=CKV_OCI_5:Mirrors the live instance; disabling legacy IMDS is a live change, owner decides after import
   compartment_id      = var.tenancy_ocid
   availability_domain = var.arm_availability_domain
   display_name        = "arm-1"
@@ -71,6 +70,12 @@ resource "oci_core_instance" "arm_1" {
   shape_config {
     ocpus         = 4
     memory_in_gbs = 24
+  }
+
+  # IMDS v2 only (/opc/v2 with the Authorization header); blocks /opc/v1. In-place
+  # update in provider 9.16.0 (not ForceNew).
+  instance_options {
+    are_legacy_imds_endpoints_disabled = true
   }
 
   create_vnic_details {
@@ -85,11 +90,16 @@ resource "oci_core_instance" "arm_1" {
 
 resource "oci_core_instance" "micro_1" {
   #checkov:skip=CKV_OCI_4:Mirrors the live instance; enabling needs a stop/start, owner decides after import
-  #checkov:skip=CKV_OCI_5:Mirrors the live instance; disabling legacy IMDS is a live change, owner decides after import
   compartment_id      = var.tenancy_ocid
   availability_domain = var.micro_availability_domain
   display_name        = "micro-1"
   shape               = "VM.Standard.E2.1.Micro"
+
+  # IMDS v2 only (/opc/v2 with the Authorization header); blocks /opc/v1. In-place
+  # update in provider 9.16.0 (not ForceNew).
+  instance_options {
+    are_legacy_imds_endpoints_disabled = true
+  }
 
   create_vnic_details {
     subnet_id = oci_core_subnet.public.id

@@ -51,8 +51,18 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    env_file: secrets.env
+    # Only the backend's own variables from secrets.env (written by vm-env.sh init and
+    # set-app), not the whole file: TUNNEL_TOKEN stays in the cloudflared container.
     environment:
+      GITHUB_ORG: ${GITHUB_ORG}
+      BEARER_AUTH_TOKEN: ${BEARER_AUTH_TOKEN}
+      HTTP_BASIC_AUTH_USERNAME: ${HTTP_BASIC_AUTH_USERNAME}
+      HTTP_BASIC_AUTH_PASSWORD: ${HTTP_BASIC_AUTH_PASSWORD}
+      GITHUB_APP_ID: ${GITHUB_APP_ID}
+      GITHUB_APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID}
+      GITHUB_APP_CLIENT_SECRET: ${GITHUB_APP_CLIENT_SECRET}
+      GITHUB_APP_PRIVATE_KEY_BASE64: ${GITHUB_APP_PRIVATE_KEY_BASE64}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET}
       PUBLIC_BASE_URL: https://${DIGGER_HOSTNAME:?set DIGGER_HOSTNAME in secrets.env}
       INTERNAL_BASE_URL: http://web:3000
       # Hex password (openssl rand -hex 32) so it needs no URL escaping.
