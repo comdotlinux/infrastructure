@@ -213,7 +213,9 @@ resource "authentik_source_oauth" "apple" {
 # enrollment flow is set). password_stage stays unset: the default flow asks for the
 # password in its own stage, which nothing reaches any more. pretend_user_exists is
 # off: with it on, a username posted to the API would pass this stage as an unsaved
-# user and reach that password stage without the password lockout (docs/identity.md).
+# user named after it, and the default flow's password stage (order 20) would
+# authenticate that username. The hidden password login would then still work through
+# the API; off closes that path (docs/identity.md).
 # akadmin signs in through the admin-login flow below. The default stage is changed
 # only after that flow is complete (depends_on).
 # Every other attribute is its live value (blueprint "Default - Authentication flow"
@@ -276,6 +278,11 @@ resource "authentik_flow" "admin_login" {
   slug           = "admin-login"
   designation    = "authentication"
   authentication = "require_unauthenticated"
+  # Matches default-authentication-flow. The provider defaults it to true, which
+  # forces ShadyDOM and probably hides the ribbon.
+  compatibility_mode = false
+  # Follows the brand background, like the default flow.
+  background = ""
 
   # akadmin's only password login: a destroy plan stops here.
   lifecycle {
@@ -284,34 +291,53 @@ resource "authentik_flow" "admin_login" {
 }
 
 # Username only, no sources. With a password stage set, an unknown username fails here
-# like a wrong password (pretend_user_exists applies only without one).
+# like a wrong password. pretend_user_exists is inert while password_stage is set;
+# false is the safe value if password_stage is ever removed.
+# prevent_destroy on this stage and its three bindings: destroying them while the
+# default stage is buttons-only locks akadmin out.
 resource "authentik_stage_identification" "admin_login" {
   name                      = "admin-login-identification"
   user_fields               = ["username"]
   password_stage            = data.authentik_stage.password.id
   case_insensitive_matching = true
   show_matched_user         = true
-  pretend_user_exists       = true
+  pretend_user_exists       = false
   show_source_labels        = false
   enable_remember_me        = false
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "authentik_flow_stage_binding" "admin_login_identification" {
   target = authentik_flow.admin_login.uuid
   stage  = authentik_stage_identification.admin_login.id
   order  = 10
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "authentik_flow_stage_binding" "admin_login_mfa" {
   target = authentik_flow.admin_login.uuid
   stage  = data.authentik_stage.mfa_validation.id
   order  = 30
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "authentik_flow_stage_binding" "admin_login_login" {
   target = authentik_flow.admin_login.uuid
   stage  = data.authentik_stage.login.id
   order  = 100
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # --- OIDC demo: provider, application, group --------------------------------------------

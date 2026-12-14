@@ -202,6 +202,11 @@ and this document does not claim it is:
   second factor. Global `change_identificationstage` and
   `delete_identificationstage` can put the password field back on the login page or
   delete any identification stage.
+- Global `add_flow`, `add_flowstagebinding` and `add_identificationstage` let a holder
+  build a flow from an identification stage without a password plus the login stage,
+  and sign in as any user, `akadmin` included, with no password and no MFA. These
+  grants should move to object permissions in the tightening step soon after the
+  apply.
 
 The token sits in Secret `authentik/authentik-ci-token`. Every Digger job that holds
 the cluster-admin kubeconfig can read it. That kubeconfig already reaches authentik's
@@ -214,7 +219,9 @@ Once `stacks/identity` has created its objects, replace the global `add_*`, `cha
 and `delete_*` permissions of `identity-iac` with object permissions on exactly the
 created objects: the `google`, `github` and `apple` sources, the `oidc-demo` provider and application, the
 group `oidc-demo-users`, the policy binding, the default identification stage, and the
-`admin-login` flow, its identification stage and its three bindings.
+`admin-login` flow, its identification stage and its three bindings. Do the global
+`add_flow`, `add_flowstagebinding` and `add_identificationstage` first: they allow a
+password-less, MFA-less sign-in as any user (see the trust level above).
 Keep only the global `view_*` permissions that the plan needs. A follow-up after the
 first apply of `stacks/identity`. Not yet done.
 
@@ -707,12 +714,13 @@ to the ribbon alone. `akadmin` then signs in on the default login page again.
   (`authentik/stages/identification/api.py`, lines 15-22).
 - `pretend_user_exists = false`: with no user fields the user query is empty and
   finds nobody (`stage.py` lines 299-301). With `pretend_user_exists` on and no
-  password stage the stage would still pass (lines 215-216) with an unsaved user named
-  after the posted text. The default flow's password stage would then authenticate
-  that name (`authentik/stages/password/stage.py`, lines 116-119), and the password
-  lockout skips an unsaved user (`authentik/stages/password/lockout.py`, line 36).
-  So a script could try `akadmin`'s password on the default flow without lockout.
-  Turned off, every posted username fails at the identification stage.
+  password stage the stage would still pass (lines 215-216) with an unsaved
+  `User(username=<posted>)`. The order-20 password stage of the default flow would
+  then authenticate by that username (`authentik/stages/password/stage.py`, lines
+  116-119), so the hidden password login would still work fully through the API.
+  Turned off, every posted username fails at the identification stage and that path
+  is closed. The same flag on the `admin-login` stage is inert while `password_stage`
+  is set; false is the safe value if the password stage is ever removed.
 - `show_source_labels = true` adds the source name next to its icon in each button
   (`IdentificationStage.ts`, line 420; `stage.py` line 384). Buttons are sorted by
   name (`stage.py` line 431): Apple, GitHub, Google.
@@ -730,8 +738,14 @@ to the ribbon alone. `akadmin` then signs in on the default login page again.
   validation at 30, login at 100 (blueprint lines 46-69). The password stage
   `default-authentication-password` is embedded in the identification stage
   (`password_stage`) instead of the binding at order 20: one page with username and
-  password, checked with the same backends and the same lockout (`stage.py` lines
-  236-267). An unknown username fails like a wrong password: with a password stage
+  password, checked with the same backends (`stage.py` lines 236-267). There is no
+  password lockout: it needs an Enterprise license and `failed_attempts_before_lockout`
+  above 0, and the default is 0 (`authentik/stages/password/models.py`, line 64;
+  `authentik/enterprise/stages/password/lockout.py`, line 19). The embedded password
+  also skips `failed_attempts_before_cancel`, because
+  `IdentificationStageView.challenge_invalid` checks only `lockout_reached`. The
+  brute-force controls are the password strength and the TOTP throttle
+  (`ThrottlingMixin`). An unknown username fails like a wrong password: with a password stage
   set, `pretend_user_exists` does not apply (line 215). The two expression policies of
   the default flow are left out: one skips the password stage after a passkey, the
   other skips MFA after a passwordless WebAuthn login; `admin-login` has neither.
@@ -777,8 +791,9 @@ stop.
 2. The default login page: three full-width buttons Apple, GitHub, Google with their
    names, one per row; no username field, no password field, no links under the
    card; the corner ribbon as before.
-3. GitHub, Apple and Google sign-in for the linked non-admin user work as before.
-4. The admin and user interfaces look unchanged.
+3. The `admin-login` page shows the ribbon.
+4. GitHub, Apple and Google sign-in for the linked non-admin user work as before.
+5. The admin and user interfaces look unchanged.
 
 ## Public plan comments
 
