@@ -439,8 +439,8 @@ Vault copy.
 - arm-1 rebuilt: `bootstrap/arm-1/vm-env.sh restore-secrets` writes every Secret from
   its Vault copy ([Oracle Vault](#oracle-vault)); then the stack is applied again.
 - Database: restore from the bucket with CloudNativePG's recovery bootstrap, as the
-  [Restore test](#restore-test) does into a separate cluster. Restoring over the live
-  cluster is not yet written or tried.
+  [Restore test](#restore-test) does into a separate cluster; that restore ran and
+  passed on 2026-12-14. Restoring over the live cluster is not yet written or tried.
 - Bootstrap hash: authentik validates it only on a fresh install (empty database;
   `signals.py` returns before the check once `Setup` is set). If authentik moves to a
   Django whose PBKDF2 iteration default differs from the 1,000,000 of Django 5.2, a
@@ -498,7 +498,8 @@ Vault copy.
 `Cluster`, `authentik-db-restore-test`, in the namespace `authentik`, and checks the
 copy with read-only SQL. The owner runs it from the laptop over the SSH session from
 `arm-1.vars` (`sudo -n k3s kubectl`); agents never do. Built and tested offline
-(`scripts/restore-test.test.sh`); not yet run against arm-1.
+(`scripts/restore-test.test.sh`); first run against arm-1 on 2026-12-14: PASS (see
+[First run](#first-run)).
 
 ```sh
 just restore-test-start         # create the test cluster; refuses if it exists
@@ -559,6 +560,17 @@ restore to a working database with the authentik data. It does not start authent
 against the copy. Run `clean --yes` afterwards: the copy holds the same data as the
 live database.
 
+### First run
+
+2026-12-14, from the laptop: `just restore-test-start`, `just restore-test-check`,
+then `just restore-test-clean --yes`.
+
+- `check` printed: `akadmin` users 1, users 3, TOTP devices 1, in recovery `f`,
+  timeline 2. The latest login in the copy matched same-day activity, so the copy
+  held current data. Result: PASS.
+- `clean --yes` removed the test `Cluster`, its PVC and the `NetworkPolicy`.
+- The live `authentik-db` stayed in the phase `Cluster in healthy state` throughout.
+
 ## Not yet tested
 
 Checked on 2026-12-14 and so no longer listed: authentik 2026.11 runs on k3s
@@ -566,8 +578,11 @@ v1.37.3 (server and worker Running, 1/1); authentik accepted the bootstrap passw
 hash (`akadmin` logged in with the Vault password over the port-forward, then over
 the public hostname, TOTP enrolled).
 
-- A restore from the bucket: the [Restore test](#restore-test) is built, not yet
-  run. The WAL volume per day. Backups and WAL archiving to Oracle work
+- Login through a restored copy: it would need a second authentik instance on the
+  copy. The [Restore test](#restore-test) checks the database only.
+- That the `local-path` data directory of the test cluster is gone from the host
+  after the PVC is deleted: not checked on the host.
+- The WAL volume per day. Backups and WAL archiving to Oracle work
   (`ContinuousArchiving` and `LastBackupSucceeded` true, 2026-12-14).
 - `verify-full` against CloudNativePG's server certificate.
 - That the network policies refuse a connection from another namespace. With the
