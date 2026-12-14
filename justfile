@@ -198,6 +198,11 @@ arm1-authentik-secrets:
 arm1-identity-secrets:
     bootstrap/arm-1/vm-env.sh identity-secrets
 
+# GitHub and Apple sign-in: asks for the GitHub OAuth app, the Apple IDs and the .p8 path; Vault copies, then Secrets (needs an OCI CLI session)
+[group('laptop: arm-1')]
+arm1-identity-sources-secrets:
+    bootstrap/arm-1/vm-env.sh identity-sources-secrets
+
 # authentik Secrets from the Vault only, after a rebuild (needs an OCI CLI session)
 [group('laptop: arm-1')]
 arm1-restore-secrets:

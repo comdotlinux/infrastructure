@@ -14,6 +14,8 @@ OAuth2 provider, the application, the group and binding, the demo Deployment).
 - Google's 2-Step Verification is trusted: no authentik MFA stage after a Google
   login. Google is linked to a new non-admin authentik user only; `akadmin` keeps
   password and TOTP and never signs in with Google.
+- GitHub and Apple sources (slugs `github`, `apple`) under the same rules, added
+  later: see [GitHub and Apple sources](#github-and-apple-sources).
 - A footer link on every flow page, "Post-quantum check: connection key exchange", to
   `/cdn-cgi/trace` ([authentik.md](authentik.md#post-quantum)), shown as a ribbon
   across the top-right corner by the default brand's custom CSS
@@ -89,10 +91,10 @@ As `akadmin` in the admin interface (password and TOTP).
 
    | Permission                                                   | For                                                  |
    | ------------------------------------------------------------ | ---------------------------------------------------- |
-   | `authentik_sources_oauth.add_oauthsource`                    | the Google source                                    |
-   | `authentik_sources_oauth.change_oauthsource`                 | the Google source                                    |
-   | `authentik_sources_oauth.delete_oauthsource`                 | the Google source                                    |
-   | `authentik_sources_oauth.view_oauthsource`                   | the Google source                                    |
+   | `authentik_sources_oauth.add_oauthsource`                    | the Google, GitHub and Apple sources                 |
+   | `authentik_sources_oauth.change_oauthsource`                 | the Google, GitHub and Apple sources                 |
+   | `authentik_sources_oauth.delete_oauthsource`                 | the Google, GitHub and Apple sources                 |
+   | `authentik_sources_oauth.view_oauthsource`                   | the Google, GitHub and Apple sources                 |
    | `authentik_providers_oauth2.add_oauth2provider`              | the demo provider                                    |
    | `authentik_providers_oauth2.change_oauth2provider`           | the demo provider                                    |
    | `authentik_providers_oauth2.delete_oauth2provider`           | the demo provider                                    |
@@ -113,7 +115,7 @@ As `akadmin` in the admin interface (password and TOTP).
    | `authentik_flows.view_flow`                                  | flow look-ups by slug (authorization, invalidation)  |
    | `authentik_flows.view_stage`                                 | the stage look-up by name for the import             |
    | `authentik_stages_identification.view_identificationstage`   | the imported `default-authentication-identification` |
-   | `authentik_stages_identification.change_identificationstage` | adding the Google source to it                       |
+   | `authentik_stages_identification.change_identificationstage` | adding the sources to it                             |
    | `authentik_crypto.view_certificatekeypair`                   | the signing key look-up                              |
    | `authentik_rbac.view_system_settings`                        | the footer link                                      |
    | `authentik_rbac.edit_system_settings`                        | the footer link                                      |
@@ -165,7 +167,7 @@ and this document does not claim it is:
 - Global `add_oauthsource` and `change_oauthsource` plus `change_identificationstage`
   let a holder add an OAuth source that points at their own identity provider, with
   email or username linking, put it on the login page, and sign in as any user,
-  including `akadmin`. Google logins skip authentik MFA, so no second factor stops it.
+  including `akadmin`. Source logins skip authentik MFA, so no second factor stops it.
 - Global `change_group` and `delete_group` can remove `akadmin` from the group
   "authentik Admins" or delete that group.
 - Global `change_application` and `change_oauth2provider` reach every application and
@@ -184,7 +186,7 @@ trust level is the same. Keep the 365-day expiry.
 
 Once `stacks/identity` has created its objects, replace the global `add_*`, `change_*`
 and `delete_*` permissions of `identity-iac` with object permissions on exactly the
-created objects: the `google` source, the `oidc-demo` provider and application, the
+created objects: the `google`, `github` and `apple` sources, the `oidc-demo` provider and application, the
 group `oidc-demo-users`, the policy binding, and the default identification stage.
 Keep only the global `view_*` permissions that the plan needs. A follow-up after the
 first apply of `stacks/identity`. Not yet done.
@@ -259,6 +261,8 @@ for `stacks/authentik`. No variables besides the state passphrase and no outputs
 | authentik URL (provider `url`)           | `authentik/authentik-env`, key `AUTHENTIK_WEB__BASE_URL` |
 | API token (provider `token`)             | `authentik/authentik-ci-token`, key `token`              |
 | Google client ID and secret              | `authentik/authentik-google`                             |
+| GitHub client ID and secret              | `authentik/authentik-github`                             |
+| Apple Services ID, Team ID, Key ID, key  | `authentik/authentik-apple`                              |
 | Demo client secret, demo URL             | `oidc-demo/oidc-demo`                                    |
 | Issuer URL of the demo (`OIDC_PROVIDER`) | Secret `oidc-demo/oidc-demo-provider`, made by the stack |
 
@@ -281,9 +285,11 @@ Not yet seen either way.
 - `authentik_source_oauth.google`: slug `google`, type `google`, no enrollment flow,
   `user_matching_mode = "identifier"`, authentication flow
   `default-source-authentication`. An unknown Google account gets no user.
+- `authentik_source_oauth.github` and `.apple`: see
+  [GitHub and Apple sources](#github-and-apple-sources).
 - `authentik_stage_identification.default`: **imported**, authentik's
-  `default-authentication-identification`, with the Google source added to
-  `sources`. Every other attribute is written as the live value (the blueprint sets
+  `default-authentication-identification`, with the Google, GitHub and Apple sources
+  in `sources`, in that order. Every other attribute is written as the live value (the blueprint sets
   `user_fields` only; the rest are model defaults of 2026.11.0). The blueprint
   "Default - Authentication flow" sets `user_fields` alone, so a blueprint re-apply
   keeps `sources`; check the login page after an authentik upgrade.
@@ -407,6 +413,9 @@ With the rest already applied, the pull request that adds the ribbon plans 0 to 
 1 to import, 2 to change: `authentik_brand.default` (`branding_custom_css` only) and
 `authentik_system_settings.this` (the footer link's `name` only).
 
+The pull request that adds GitHub and Apple plans 2 to add, 1 to change, 0 to
+destroy: see [GitHub and Apple sources](#github-and-apple-sources).
+
 Any other changed attribute on the imports means the live value differs from
 authentik's default: a stop. Set the attribute to the live value, or decide to change
 it. A "destroy" or "must be replaced" is a stop.
@@ -427,6 +436,157 @@ it. A "destroy" or "must be replaced" is a stop.
 5. The demo hostname without a session redirects to authentik. A user outside
    `oidc-demo-users` is denied. A member sees the consent page once, then the claims.
 6. From a pod in another namespace, `oidc-demo.oidc-demo.svc:9009` does not answer.
+
+## GitHub and Apple sources
+
+**Status: built, tested with stubs and `tofu validate` only; nothing of it has run.**
+
+Two more sources with the rules of the Google source: slugs `github` and `apple`,
+authentication flow `default-source-authentication`, no enrollment flow,
+`user_matching_mode = "identifier"` (the GitHub user ID, the Apple `sub`): an account
+that no authentik user has linked gets no user. The provider's own second factor is
+trusted: no authentik MFA stage after either. Both are shown on the login page after
+Google. Link them only to the non-admin user; `akadmin` never signs in with them.
+The Apple Developer Program membership is already paid; GitHub OAuth apps are free.
+
+### Owner order
+
+1. [GitHub](#github-oauth-app): the OAuth app.
+2. [Apple](#apple-services-id-and-key): App ID, Services ID and key.
+3. Laptop, with the `.p8` file outside the repository:
+
+   ```sh
+   ~/.local/bin/oci session authenticate     # profile DEFAULT; lasts about an hour
+   just arm1-identity-sources-secrets        # five values, none shown, then the .p8 path
+   just arm1-check                           # the six new names: "match"
+   ```
+
+   The Secrets must exist before the pull request's plan: the data sources of
+   `stacks/identity` fail on a missing Secret.
+4. Pull request through Digger: [expected plan](#plan-of-the-sources). After the
+   apply, sign in as the non-admin user and link GitHub and Apple under **Settings**,
+   **Connected services**.
+
+### GitHub OAuth app
+
+1. <https://github.com/settings/developers> (**Settings**, **Developer settings**,
+   **OAuth Apps**), **New OAuth App**. Not a GitHub App.
+2. Application name, for example `authentik`; Homepage URL
+   `https://auth.example.org`; **Authorization callback URL** exactly
+   `https://auth.example.org/source/oauth/callback/github/`, with the real authentik
+   hostname. **Enable Device Flow** stays off. **Register application**.
+3. Copy the **Client ID**. **Generate a new client secret** and copy it: GitHub shows
+   it once. Both go into `just arm1-identity-sources-secrets`.
+
+authentik's GitHub type asks for the scopes `read:user` and `user:email` itself
+(`authentik/sources/oauth/types/github.py`, `GitHubOAuthRedirect`) and reads the
+primary email from `/user/emails` when the profile has no public one. No
+`additional_scopes` needed.
+
+### Apple Services ID and key
+
+In <https://developer.apple.com/account/resources/> (**Certificates, Identifiers &
+Profiles**):
+
+1. **Identifiers**, **+**, **App IDs**, type **App**: description `authentik`, an
+   explicit bundle ID such as `org.example.authentik`, capability **Sign in with
+   Apple** on. This is the primary App ID; no app is ever shipped with it.
+2. **Identifiers**, **+**, **Services IDs**: description `authentik`, identifier for
+   example `org.example.auth` (the client ID). Open it, tick **Sign in with Apple**,
+   **Configure**: **Primary App ID** the one from step 1; **Domains and Subdomains**
+   the authentik hostname; **Return URLs** exactly
+   `https://auth.example.org/source/oauth/callback/apple/`. **Next**, **Done**,
+   **Continue**, **Save**.
+3. **Keys**, **+**: name `authentik`, tick **Sign in with Apple**, **Configure**:
+   primary App ID from step 1. **Continue**, **Register**, **Download**: the
+   `AuthKey_<Key ID>.p8` file can be downloaded once. Note the **Key ID** (10
+   characters) and the **Team ID** (10 characters, top right under the account name,
+   or **Membership details**).
+4. Keep the `.p8` file outside the repository until the recipe has stored it in the
+   Vault, then delete it from the laptop's download folder; the Vault copy is the only
+   one needed.
+
+How authentik uses these (`authentik/sources/oauth/types/apple.py`, 2026.11.0):
+
+- The consumer key is `<Services ID>;<Team ID>;<Key ID>` (`get_client_id`,
+  `get_client_secret`, `APPLE_CLIENT_ID_PARTS = 3`); the consumer secret is the
+  `.p8` PEM text. `stacks/identity` joins the three Secret keys with `;`, so the
+  Services ID must not contain one (the recipe refuses it).
+- For every token request authentik signs a new client secret JWT with the key
+  (ES256, `kid` = Key ID, `iss` = Team ID, `sub` = Services ID, valid 180 days). So
+  nothing expires on authentik's side: the `.p8` key has no expiry, and no JWT is
+  stored.
+- The login page loads Apple's JS (`appleid.cdn-apple.com`,
+  `web/src/flow/sources/apple/AppleLoginInit.ts`). Apple answers with
+  `response_mode=form_post`: a cross-site POST to the callback. The callback view
+  is `csrf_exempt` (`authentik/sources/oauth/views/dispatcher.py`), reads `code` and
+  `state` from the POST body (`clients/oauth2.py`, `get_request_arg`), and the
+  session cookie is `SameSite=None` when authentik sees the request as HTTPS
+  (`authentik/root/middleware.py`, `X-Forwarded-Proto: https` from the tunnel), so
+  the browser sends it with the POST and the stored `state` is found. If authentik
+  saw plain HTTP, the cookie would be `SameSite=Lax`, the POST would arrive without
+  it, and the Apple login would fail on the state check while Google still works.
+  No Cloudflare change is planned for it. Not yet tested.
+
+### Secrets of the sources
+
+`vm-env.sh identity-sources-secrets` (recipe `just arm1-identity-sources-secrets`)
+works like `identity-secrets`: five prompts that do not echo, then a prompt for the
+path of the `.p8` file (the path is typed, the file's text is the value; the key is
+never an argument). Values are trimmed; Enter keeps the Vault copy, so a later run can
+change one value, and six times Enter rewrites both Secrets from the Vault after a
+rebuild. It refuses, before writing anything and without showing the value: a Team
+ID or Key ID that is not 10 upper-case letters or digits, a Services ID that is not a
+dotted identifier, and a file that is not `-----BEGIN PRIVATE KEY-----` ...
+`-----END PRIVATE KEY-----`. It restarts nothing.
+
+| Secret                       | Key             | Vault secret name                | Source                         |
+| ---------------------------- | --------------- | -------------------------------- | ------------------------------ |
+| `authentik/authentik-github` | `client_id`     | `authentik-github-client-id`     | typed, GitHub OAuth app        |
+| `authentik/authentik-github` | `client_secret` | `authentik-github-client-secret` | typed, GitHub OAuth app        |
+| `authentik/authentik-apple`  | `client_id`     | `authentik-apple-client-id`      | typed, the Services ID         |
+| `authentik/authentik-apple`  | `team_id`       | `authentik-apple-team-id`        | typed, Apple Team ID           |
+| `authentik/authentik-apple`  | `key_id`        | `authentik-apple-key-id`         | typed, Key ID of the `.p8` key |
+| `authentik/authentik-apple`  | `private_key`   | `authentik-apple-private-key`    | the `.p8` file, path typed     |
+
+Each is replaced on every run (Enter keeps the Vault copy). Six more Vault secrets:
+21 of the 150 free ones. `vm-env.sh check` compares them too and prints
+`not yet made (identity-sources-secrets)` before the first run.
+
+### Rotation of the sources
+
+- **GitHub client secret**: **Generate a new client secret** in the OAuth app (the
+  old one keeps working), `just arm1-identity-sources-secrets` (Enter, the new
+  secret, Enter four times), apply `stacks/identity`, then delete the old secret in
+  GitHub. Not yet performed.
+- **Apple key**: the `.p8` key does not expire, and authentik signs a fresh client
+  secret JWT for each login (see above): no periodic rotation. If the key leaked:
+  create a second key in **Keys**, run the recipe (Enter three times, the new Key ID,
+  the new `.p8` path), apply `stacks/identity`, then **Revoke** the old key. Not yet
+  performed.
+
+### Plan of the sources
+
+2 to add, 1 to change, 0 to destroy:
+
+- add: `authentik_source_oauth.github` and `authentik_source_oauth.apple` (consumer
+  key and secret `(sensitive value)`);
+- change in place: `authentik_stage_identification.default`, `sources` only (one ID
+  becomes three).
+
+Any other change, any "destroy" or "must be replaced" is a stop. The role
+`identity-iac` needs no new permission: the global `*_oauthsource` and
+`change_identificationstage` permissions above cover both sources.
+
+### Verification of the sources
+
+1. The plan and apply comments show no client ID, Team ID, Key ID or hostname.
+2. The login page shows Google, GitHub and Apple buttons.
+3. A GitHub or Apple account that is not linked: no authentik user, the login fails.
+4. After the non-admin user linked both under **Settings**, **Connected services**:
+   GitHub and Apple logins sign in as that user, without an authentik MFA prompt.
+   With "Hide my email", Apple sends a relay address; matching uses the `sub`, so it
+   does not matter.
 
 ## Public plan comments
 

@@ -1,4 +1,4 @@
-# Step 6 in authentik and the cluster: Google sign-in for linked users, the footer
+# Step 6 in authentik and the cluster: Google, GitHub and Apple sign-in for linked users, the footer
 # link to Cloudflare's connection check, and the OIDC demo application with its
 # Deployment in namespace oidc-demo. Details: docs/identity.md.
 #
@@ -33,6 +33,22 @@ data "kubernetes_secret_v1" "ci_token" {
 data "kubernetes_secret_v1" "google" {
   metadata {
     name      = "authentik-google"
+    namespace = "authentik"
+  }
+}
+
+# client_id and client_secret of the GitHub OAuth app.
+data "kubernetes_secret_v1" "github" {
+  metadata {
+    name      = "authentik-github"
+    namespace = "authentik"
+  }
+}
+
+# client_id (Services ID), team_id, key_id and private_key (the .p8 file's PEM text).
+data "kubernetes_secret_v1" "apple" {
+  metadata {
+    name      = "authentik-apple"
     namespace = "authentik"
   }
 }
@@ -160,8 +176,36 @@ resource "authentik_source_oauth" "google" {
   user_matching_mode  = "identifier"
 }
 
-# --- Login page: the Google button ----------------------------------------------------
-# authentik's default identification stage, imported to add the Google source. Every
+# --- GitHub and Apple sources -----------------------------------------------------------
+# Same rules as Google: no enrollment flow, identifier matching (the GitHub user ID, the
+# Apple "sub"), no authentik MFA after the provider's own second factor. GitHub's type
+# asks for the scopes read:user and user:email itself (types/github.py).
+
+resource "authentik_source_oauth" "github" {
+  name                = "GitHub"
+  slug                = "github"
+  provider_type       = "github"
+  consumer_key        = data.kubernetes_secret_v1.github.data["client_id"]
+  consumer_secret     = data.kubernetes_secret_v1.github.data["client_secret"]
+  authentication_flow = data.authentik_flow.source_authentication.id
+  user_matching_mode  = "identifier"
+}
+
+# authentik's Apple type (types/apple.py) reads the consumer key as
+# "<Services ID>;<Team ID>;<Key ID>" and the consumer secret as the .p8 key, with which
+# it signs a new client secret JWT for each token request.
+resource "authentik_source_oauth" "apple" {
+  name                = "Apple"
+  slug                = "apple"
+  provider_type       = "apple"
+  consumer_key        = join(";", [for k in ["client_id", "team_id", "key_id"] : data.kubernetes_secret_v1.apple.data[k]])
+  consumer_secret     = data.kubernetes_secret_v1.apple.data["private_key"]
+  authentication_flow = data.authentik_flow.source_authentication.id
+  user_matching_mode  = "identifier"
+}
+
+# --- Login page: the source buttons ----------------------------------------------------
+# authentik's default identification stage, imported to add the sources. Every
 # other attribute is its live value (blueprint "Default - Authentication flow" sets
 # user_fields only; the rest are model defaults), so the plan must show sources as the
 # only change. The blueprint sets user_fields alone, so a re-apply keeps sources.
@@ -180,7 +224,7 @@ import {
 resource "authentik_stage_identification" "default" {
   name                      = "default-authentication-identification"
   user_fields               = ["email", "username"]
-  sources                   = [authentik_source_oauth.google.uuid]
+  sources                   = [authentik_source_oauth.google.uuid, authentik_source_oauth.github.uuid, authentik_source_oauth.apple.uuid]
   case_insensitive_matching = true
   show_matched_user         = true
   pretend_user_exists       = true
