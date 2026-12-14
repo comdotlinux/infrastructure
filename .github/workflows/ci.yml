@@ -87,6 +87,8 @@ jobs:
         run: scripts/arm1-ssh.test.sh
       - name: arm1-kube self-test
         run: scripts/arm1-kube.test.sh
+      - name: restore-test self-test
+        run: scripts/restore-test.test.sh
       - name: install-k3s self-test
         run: stacks/k3s/install-k3s.test.sh
       - name: apparmor-profile self-test

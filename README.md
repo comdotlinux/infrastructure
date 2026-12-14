@@ -28,6 +28,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | `stacks/k3s`: containerd AppArmor profile (v2.3.8 rendering) on arm-1          | planned and applied through the pipeline (2026-12-14): profile loaded in enforce mode; CloudNativePG postgres starts with it                     |
 | `stacks/platform`: cert-manager, CloudNativePG operator, Barman Cloud Plugin   | planned and applied through the pipeline (3 releases); all pods Running, plugin certificates Ready; upgrade not yet run                          |
 | `stacks/authentik`: PostgreSQL 18, backups, authentik, public tunnel           | applied (2026-12-14): database healthy, two backups completed, first login done; tunnel on (#32), outside checks passed                          |
+| Restore test of the authentik database                                         | built, not yet run                                                                                                                               |
 | Google sign-in, applications (milestone 2, step 6)                             | planned                                                                                                                                          |
 
 ## Architecture

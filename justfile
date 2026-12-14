@@ -216,6 +216,26 @@ arm1-kubectl *args:
 authentik-port-forward:
     source "{{ arm1_vars }}"; ssh -L 19000:127.0.0.1:19000 "$ARM1_SSH" sudo k3s kubectl -n authentik port-forward service/authentik-server 19000:80
 
+# Restore test: create authentik-db-restore-test from the latest backup (docs/authentik.md)
+[group('laptop: arm-1')]
+restore-test-start:
+    scripts/restore-test.sh start
+
+# Restore test: wait for Ready, read-only checks, PASS or FAIL
+[group('laptop: arm-1')]
+restore-test-check:
+    scripts/restore-test.sh check
+
+# Restore test: the test cluster and its pods
+[group('laptop: arm-1')]
+restore-test-status:
+    scripts/restore-test.sh status
+
+# Restore test: list the test resources; delete them only with --yes
+[group('laptop: arm-1')]
+restore-test-clean *args:
+    scripts/restore-test.sh clean "$@"
+
 # PRINTS A SECRET LINK: authentik recovery key for a user, valid for <minutes>
 [group('laptop: arm-1')]
 authentik-recovery-key minutes="10" user="akadmin":
