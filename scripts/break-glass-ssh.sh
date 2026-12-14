@@ -26,6 +26,7 @@ usage="usage: $0 open|close [--yes]"
 
 conf="${INFRA_CONFIG_DIR:-$HOME/.config/infrastructure}"
 list_name='Default Security List for primary' # display_name in stacks/oci/main.tf
+subnet_name='public' # oci_core_subnet.public in stacks/oci/main.tf: both VMs are in it
 marker='break-glass-ssh (scripts/break-glass-ssh.sh)'
 
 mode=${1:-}
@@ -48,15 +49,22 @@ export OCI_CLI_PROFILE="${OCI_CLI_PROFILE:-DEFAULT}" OCI_CLI_AUTH=security_token
 "$oci" session validate --local </dev/null >/dev/null 2>&1 ||
   die "no valid OCI CLI session for profile $OCI_CLI_PROFILE: run '$oci session authenticate', then this again"
 
-ids=$("$oci" network security-list list --region "$TF_VAR_region" --compartment-id "$TF_VAR_tenancy_ocid" \
-  --display-name "$list_name" --all --query 'data[].id' --raw-output </dev/null) ||
-  die "cannot list the security lists"
-id=$(printf '%s' "$ids" | python3 -I -c 'import json, sys
+# Found through the VMs' subnet, not by name: the tenancy has a second, unmanaged VCN
+# whose security list has the same name.
+subnets=$("$oci" network subnet list --region "$TF_VAR_region" --compartment-id "$TF_VAR_tenancy_ocid" \
+  --display-name "$subnet_name" --lifecycle-state AVAILABLE --all </dev/null) ||
+  die "cannot list the subnets"
+id=$(printf '%s' "$subnets" | python3 -I -c 'import json, sys
+name = sys.argv[1]
 t = sys.stdin.read()
-ids = json.loads(t) if t.strip() else []
-if len(ids) != 1:
-    sys.exit(f"need exactly one security list named as in stacks/oci, found {len(ids)}")
-print(ids[0])') || die "security list not found"
+subnets = [s for s in (json.loads(t)["data"] if t.strip() else [])
+           if s.get("display-name") == name and s.get("lifecycle-state") == "AVAILABLE"]
+if len(subnets) != 1:
+    sys.exit(f"need exactly one AVAILABLE subnet named {name!r}, found {len(subnets)}")
+lists = subnets[0].get("security-list-ids") or []
+if len(lists) != 1:
+    sys.exit(f"need exactly one security list on subnet {name!r}, found {len(lists)}")
+print(lists[0])' "$subnet_name") || die "security list not found"
 
 ip=''
 if [[ $mode == open ]]; then
@@ -74,11 +82,13 @@ current=$("$oci" network security-list get --region "$TF_VAR_region" --security-
 # Prints the etag and the new ingress rules (one JSON line each) on stdout, the change on
 # stderr. Exit 3: nothing to change.
 plan=$(printf '%s' "$current" | python3 -I -c 'import ipaddress, json, re, sys
-mode, ip, marker = sys.argv[1:4]
+mode, ip, marker, list_name = sys.argv[1:5]
 doc = json.loads(sys.stdin.read())
 etag = doc.get("etag")
 if not etag:
     sys.exit("the security list came without an etag")
+if doc["data"].get("display-name") != list_name:
+    sys.exit(f"the subnet\u0027s security list is not named {list_name!r}")
 rules = doc["data"]["ingress-security-rules"]
 mine = [r for r in rules if r.get("description") == marker]
 kept = [r for r in rules if r.get("description") != marker]
@@ -110,7 +120,7 @@ def camel(o):  # the CLI takes the API model names: isStateless, tcpOptions, ...
         return {re.sub(r"-([a-z])", lambda m: m.group(1).upper(), k): camel(v) for k, v in o.items() if v is not None}
     return [camel(v) for v in o] if isinstance(o, list) else o
 print(etag)
-print(json.dumps(camel(after), separators=(",", ":")))' "$mode" "$ip" "$marker") || {
+print(json.dumps(camel(after), separators=(",", ":")))' "$mode" "$ip" "$marker" "$list_name") || {
   [[ $? == 3 ]] && exit 0
   die "nothing changed"
 }
