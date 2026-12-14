@@ -24,3 +24,12 @@ projects:
     opentofu: true
     apply_requirements: [mergeable, undiverged]
     depends_on: [k3s]
+
+  # authentik, its PostgreSQL cluster, backups and public tunnel (docs/authentik.md).
+  # Needs the operators of platform and the namespace and Secrets that the owner
+  # creates with bootstrap/arm-1/vm-env.sh authentik-secrets.
+  - name: authentik
+    dir: stacks/authentik
+    opentofu: true
+    apply_requirements: [mergeable, undiverged]
+    depends_on: [platform]

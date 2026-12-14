@@ -120,7 +120,7 @@ jobs:
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_REGION: ${{ secrets.OCI_REGION }}
 
-      # stacks/k3s and stacks/platform reach arm-1 through the arm-1-ci tunnel:
+      # stacks/k3s, stacks/platform and stacks/authentik reach arm-1 through the arm-1-ci tunnel:
       # cloudflared, pinned by SHA-256, and scripts/arm1-ssh.sh from the default branch,
       # on PATH.
       - name: cloudflared and arm1-ssh.sh for arm-1
@@ -136,15 +136,15 @@ jobs:
           install -m 755 .trusted/scripts/arm1-ssh.sh "$bin/arm1-ssh.sh"
           echo "$bin" >>"$GITHUB_PATH"
 
-      # Only for the platform project: the Kubernetes API on 127.0.0.1:6443 through the
-      # tunnel, and KUBE_CONFIG_PATH for the helm provider (scripts/arm1-kube.sh from
-      # the default branch). The kubeconfig stays in a file under $RUNNER_TEMP. Inert
-      # until digger.yml has a project named platform; not yet run.
-      - name: Kubernetes API for stacks/platform
-        if: fromJSON(inputs.spec).job.projectName == 'platform'
+      # Only for the platform and authentik projects: the Kubernetes API on
+      # 127.0.0.1:6443 through the tunnel, and KUBE_CONFIG_PATH for the helm and
+      # kubernetes providers (scripts/arm1-kube.sh from the default branch). The
+      # kubeconfig stays in a file under $RUNNER_TEMP.
+      - name: Kubernetes API for stacks/platform and stacks/authentik
+        if: fromJSON(inputs.spec).job.projectName == 'platform' || fromJSON(inputs.spec).job.projectName == 'authentik'
         run: |
           if [[ ! -f .trusted/scripts/arm1-kube.sh ]]; then
-            echo "::error::scripts/arm1-kube.sh is not on the default branch yet; it must be merged before stacks/platform can plan"
+            echo "::error::scripts/arm1-kube.sh is not on the default branch"
             exit 1
           fi
           .trusted/scripts/arm1-kube.sh

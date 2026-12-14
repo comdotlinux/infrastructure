@@ -17,6 +17,7 @@ updates:
       - /bootstrap/arm-1
       - /stacks/oci
       - /stacks/platform
+      - /stacks/authentik
     schedule:
       interval: weekly
     cooldown:

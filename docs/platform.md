@@ -31,7 +31,7 @@ added, 0 changed, 0 destroyed." What was checked: [Tested](#tested).
   node; no CPU limits. Every service is `ClusterIP`; no `NodePort`, `LoadBalancer`,
   `hostPort` or `hostNetwork` (checked by rendering the charts with these values).
 - Not in this stack: a database cluster, an object store, credentials. They come with
-  `stacks/authentik` (planned).
+  `stacks/authentik` ([authentik.md](authentik.md), not yet applied).
 
 Order: the plugin's release depends on cert-manager. In `digger.yml` the project
 `platform` has `depends_on: [k3s]`: when one pull request changes both, Digger runs
@@ -82,7 +82,7 @@ release's values and metadata in the state, which is encrypted.
 
 ## PostgreSQL version for the database
 
-For `stacks/authentik` (planned): CloudNativePG publishes PostgreSQL 19 images
+For `stacks/authentik` ([authentik.md](authentik.md)): CloudNativePG publishes PostgreSQL 19 images
 (`ghcr.io/cloudnative-pg/postgresql:19.0-standard-trixie`, with `linux/arm64`), but
 authentik 2026.11 documents PostgreSQL 14 to 18. The newest major both support is 18.
 
@@ -110,6 +110,6 @@ On 2026-12-13, through Digger on a pull request:
 ## Not yet tested
 
 - A chart upgrade by a version bump.
-- A database cluster and backups (`stacks/authentik`, planned).
+- A database cluster and backups ([authentik.md](authentik.md), not yet applied).
 - Whether `cloudflared access tcp` negotiated the hybrid post-quantum key exchange
   with Cloudflare's edge.

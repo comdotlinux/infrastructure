@@ -1,0 +1,491 @@
+# authentik
+
+`stacks/authentik` runs authentik in the k3s cluster on arm-1, on a CloudNativePG
+PostgreSQL 18 cluster with backups to Oracle Object Storage, and publishes its login
+page through a Cloudflare tunnel. Status: written, tested offline; not yet applied.
+
+## What it creates
+
+All in the namespace `authentik`, through the Digger project `authentik`
+(`depends_on: [platform]`):
+
+| Resource                               | What                                                                        |
+| -------------------------------------- | --------------------------------------------------------------------------- |
+| `ObjectStore` `authentik-backups`      | Barman Cloud target `s3://authentik-backups/`, gzip, retention 7 days       |
+| `Cluster` `authentik-db`               | PostgreSQL 18, one instance, 5Gi `local-path`, no superuser Secret          |
+| `ScheduledBackup` `authentik-db-daily` | base backup at 03:00 every day, the first one at once                       |
+| Helm release `authentik`               | server and worker, one replica each, bundled PostgreSQL off                 |
+| `Deployment` `cloudflared`             | the `authentik` tunnel, `--post-quantum`; 0 replicas until `tunnel_enabled` |
+| 3 `NetworkPolicy` objects              | ingress: default deny, server from cloudflared, database                    |
+
+Versions, newest stable on 2026-12-13:
+
+- authentik 2026.11.0 (released 2026-12-03,
+  <https://github.com/goauthentik/authentik/releases>), chart 2026.11.0 from
+  `oci://ghcr.io/goauthentik/helm-charts`, pinned by its OCI digest; the chart layer
+  is the same archive that `charts.goauthentik.io` lists (sha256 `7717d892...ef360`).
+  The digest is enforced: the helm provider 3.3.0 joins repository and chart into
+  `oci://.../authentik@sha256:...` and passes the version to Helm v3.20.2's
+  `LocateChart` (`helm/resource_helm_release.go`, `chartPathOptions`); Helm's
+  `ValidateReference` then pulls `repository@digest` and refuses a `2026.11.0` tag
+  that resolves to another digest ("chart reference digest mismatch",
+  `pkg/registry/client.go`, v3.20.2). Read in source, not tried with a wrong digest.
+  The image `ghcr.io/goauthentik/server:2026.11.0` is pinned by digest and has
+  `linux/arm64`. authentik has not needed Redis since 2025.10 (release notes 2025.10:
+  "authentik no longer uses Redis at all"). The chart sets no `kubeVersion`;
+  Kubernetes 1.37 is not tested upstream.
+- PostgreSQL `ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie`, pinned by
+  digest, `linux/arm64`. authentik 2026.11 documents PostgreSQL 14 to 18
+  ([platform.md](platform.md#postgresql-version-for-the-database)).
+- cloudflared 2026.12.0 (`docker.io/cloudflare/cloudflared`, pinned by digest,
+  `linux/arm64`, runs as user 65532).
+
+Not in this stack, and why:
+
+- The namespace and every Secret: `bootstrap/arm-1/vm-env.sh authentik-secrets`
+  makes them from the laptop, each with an Oracle Vault copy, so no credential, no S3
+  endpoint and no hostname passes through GitHub, a variable or this stack's state
+  ([bootstrap.md](bootstrap.md#secrets-for-authentik)). The stack references Secrets
+  by name only. Its variables are the state passphrase and `tunnel_enabled` (see
+  [Order and first login](#order-and-first-login)).
+- The bucket, its compartment and quota, its lifecycle rules and the alarms:
+  `bootstrap/state` (`backup.tf`);
+  the CI user has no Object Storage or IAM rights.
+- The tunnel, its route and DNS record: `bootstrap/arm-1` (`authentik.tf`).
+- Outposts, Google sign-in, applications: step 6. The chart's service account and its
+  Role (read and write Secrets and Deployments, for managed outposts) are off, so
+  authentik has no Kubernetes API rights.
+
+## Configuration
+
+authentik reads everything from environment variables (`global.env`), and the chart
+makes no Secret of its own (`authentik.enabled: false`):
+
+- `AUTHENTIK_SECRET_KEY` from `authentik-secret-key`, `AUTHENTIK_WEB__BASE_URL` from
+  `authentik-env`, both made by `vm-env.sh`. The base URL is required for an
+  automated install (authentik docs, "Automated install").
+- `AUTHENTIK_BOOTSTRAP_PASSWORD_HASH` from `authentik-bootstrap`, required: if the
+  Secret or key is missing, the pods do not start (`CreateContainerConfigError`).
+  Without it authentik would start with no akadmin password and an open initial-setup
+  flow on the public hostname. The Secret stays for good: it holds only a hash, and
+  authentik applies it only while the instance is not set up ("Only read on the
+  first startup", authentik docs "Automated install";
+  `authentik/core/setup/signals.py` returns early once `Setup` is set, 2026.11).
+- `AUTHENTIK_POSTGRESQL__USER` and `__PASSWORD` from `authentik-db-owner`, a
+  `kubernetes.io/basic-auth` Secret made by `vm-env.sh`; the `Cluster` names it in
+  `bootstrap.initdb.secret`, so CloudNativePG sets the owner's password from it and
+  makes no `authentik-db-app` (CloudNativePG docs, bootstrap). `__NAME` is
+  `authentik`.
+- `AUTHENTIK_POSTGRESQL__HOST=authentik-db-rw.authentik.svc` with
+  `AUTHENTIK_POSTGRESQL__SSLMODE=verify-full` and the cluster CA from
+  `authentik-db-ca` (only its `ca.crt`), mounted at `/postgres-ca`. CloudNativePG's
+  server certificate names `<cluster>-rw.<namespace>.svc` (CloudNativePG docs,
+  certificates).
+
+No media volume: uploads (custom icons) are not used yet. If they are needed, a
+`local-path` volume shared by server and worker comes first; never the backup bucket,
+whose lifecycle rule deletes everything after 30 days.
+
+## Backups
+
+- **Target**: the bucket `authentik-backups` through Oracle's S3 compatibility API.
+  The `ObjectStore` has no `endpointURL`, which the plugin allows (it is optional in
+  `BarmanObjectStoreConfiguration`), because the endpoint holds the tenancy namespace
+  and region. The sidecar gets it from `AWS_ENDPOINT_URL_S3`, read from the Secret
+  `backup-s3`. botocore 1.43 (the plugin v0.16.0 sidecar pins boto3 and botocore
+  1.43.126, Barman 3.20.1) uses path-style addressing for any configured endpoint
+  unless `addressing_style` is `virtual` (`botocore/args.py`), and Barman sets none;
+  Oracle's `<namespace>.compat.objectstorage` endpoint needs path style.
+- **Keys and region**: `s3Credentials` points at `backup-s3`; Barman Cloud reads the
+  Secret for every command.
+- **Checksums**: `AWS_REQUEST_CHECKSUM_CALCULATION` and
+  `AWS_RESPONSE_CHECKSUM_VALIDATION` set to `when_required`, the plugin docs'
+  workaround for S3-compatible stores (plugin-barman-cloud issue #393).
+- **Schedule and retention**: a base backup every day at 03:00, the first one when the
+  `ScheduledBackup` is created; continuous WAL archiving; CloudNativePG deletes backups
+  and WAL older than 7 days (`retentionPolicy: 7d`), checked once a day
+  (`retentionPolicyIntervalSeconds: 86400` in `instanceSidecarConfiguration`; the
+  plugin's default is 1800, `api/v1/objectstore_types.go`, v0.16.0).
+
+### Retention and the lifecycle rule
+
+The bucket's first lifecycle rule deletes every object older than 30 days. It is a
+safety net for a broken retention, not the retention: it must stay longer than the
+retention plus the interval between base backups (7 + 1 days), or it could delete
+WAL that the oldest kept base backup needs. A lifecycle rule cannot tell whether a
+newer backup exists. If base backups keep failing while WAL still arrives, or
+archiving stops altogether, the last good base backup is deleted after 30 days and
+kept 7 more as a previous version. Alarm 1 ("no writes for 1 hour", by email) covers
+archiving only; nothing alarms on failed base backups. The owner checks
+`LastBackupSucceeded` weekly ([PostgreSQL](#postgresql), "Cluster and backup
+status") and acts within those 30 days.
+
+Versioning is on in the bucket. Every delete, by CloudNativePG's retention, by the
+first rule or by anyone holding the backup key, keeps the object as a previous
+version, and the second rule deletes previous versions 7 days later. A backup
+deleted by mistake or by an attacker on arm-1 can be recovered within those 7 days
+([bootstrap.md](bootstrap.md#recovering-deleted-backup-objects)). Nothing raises an
+alarm on deletes: the owner notices from the `Backup` objects or the bucket.
+
+### WAL volume
+
+PostgreSQL switches to a new 16 MB WAL segment at least every `archive_timeout`
+(CloudNativePG default 5 minutes) when anything was written, so at most 288 segments a
+day, 4.6 GB before compression. authentik writes to its database all the time (tasks
+and cache live in PostgreSQL since 2025.10); a forced switch leaves most of a segment
+empty, and gzip shrinks it to a small fraction. Not measured: check the bucket size
+(StoredBytes in the OCI Console) one day after the first backup. Alarm 2 fires above
+6 GiB; the compartment quota is 8 GiB, beyond which uploads fail.
+
+With versioning, what the retention deletes stays 7 more days, so the bucket holds
+about 15 days of WAL and base backups instead of 8: roughly twice the size measured
+one day after the first backup, times 8. If that estimate passes 6 GiB, shorten
+`retentionPolicy` or the previous-version rule. The 30-day rule changes nothing while
+the retention works.
+
+Requests, an estimate: each WAL segment is at least one upload, 288 a day at most,
+about 8,600 a month. One retention run a day lists the WAL prefix (about 2,300
+current objects, a few pages of 1,000) and reads each backup's `backup.info`, about a
+dozen requests, some 360 a month; at the plugin's default of every 30 minutes it
+would be about 17,000. The daily base backup adds its upload parts. In total roughly
+10,000 of the 50,000 Object Storage requests a month in Always Free, which the state
+bucket shares. Alarm 3 fires above 1500 requests a day. Not measured.
+
+### When archiving fails
+
+Archiving keeps WAL in `pg_wal` until it is archived, so nothing is lost, but `pg_wal`
+grows on the boot disk: `local-path` does not enforce the 5Gi size, and the boot disk
+has about 40 GB free. On alarm 1:
+
+1. `k3s kubectl -n authentik get cluster authentik-db` and its conditions: the
+   `ContinuousArchiving` condition says whether archiving works.
+2. `k3s kubectl -n authentik logs authentik-db-1 -c plugin-barman-cloud` shows the
+   error.
+3. Usual causes: the key was rotated or deleted (run `vm-env.sh authentik-secrets`),
+   the bucket hit the quota (alarm 2), or Oracle's endpoint is down (wait).
+4. Watch the disk: `df -h /` on arm-1. Never delete files in `pg_wal` by hand: that
+   corrupts the database. If the disk fills before archiving recovers, the owner
+   decides whether to turn archiving off (losing point-in-time recovery until the next
+   base backup) or to free space elsewhere.
+
+## Ingress
+
+cloudflared runs inside the cluster and sends the authentik hostname straight to the
+`authentik-server` Service, port 80 (pod port 9000), without Traefik: one hop fewer,
+no Ingress object. Its token comes from the Secret `cloudflared-authentik` as
+`TUNNEL_TOKEN`. The pod runs as user 65532 with a read-only root file system, no
+capabilities, no privilege escalation, `RuntimeDefault` seccomp and no service account
+token; liveness is cloudflared's `/ready` on port 2000. The Deployment depends on the
+Helm release, which waits until authentik is ready, so the tunnel starts after
+authentik has read the bootstrap password hash.
+
+No Cloudflare Access in front: the login page is public, authentik authenticates. Bot
+Fight Mode is off in the zone of the tunnels, so server-to-server OIDC calls in step 6
+are not challenged.
+
+## Network policies
+
+k3s enforces NetworkPolicy with its embedded controller; `stacks/k3s` does not
+disable it. Ingress only, egress stays open (the database needs Object Storage,
+cloudflared needs Cloudflare). Kubernetes always allows traffic from the node to its
+pods, so kubelet probes pass (Kubernetes docs, "Network Policies").
+
+- `default-deny-ingress`: no ingress to any pod of the namespace.
+- `authentik-server-from-cloudflared`: the server pods accept TCP 9000 from the
+  cloudflared pods only.
+- `authentik-db-ingress`: the database pods accept TCP 5432 from authentik pods, TCP
+  8000 and 5432 from the CloudNativePG operator in `cnpg-system` (CloudNativePG docs,
+  networking: "the operator can reach every cluster pod on ports 8000 and 5432"), and
+  anything from pods of the same cluster. The Barman Cloud sidecar runs inside the
+  database pod.
+
+## What the plan shows
+
+Digger posts the plan as a public comment. Each `kubernetes_manifest` prints its whole
+object: names of Secrets and keys, image references, sizes, labels and ports. No
+value of a Secret, no hostname, no endpoint, no OCID. The `helm_release` prints its
+values, which hold the same kind of content. The stack has no output. The owner checks
+the diff for `file(`, `external`, `local_file`, `local-exec` and an `exec` block in a
+provider configuration before approving, as for `stacks/platform`.
+
+## Order and first login
+
+The public tunnel starts only in a second pull request: if the bootstrap failed in a
+way authentik only logs (an invalid blueprint makes `signals.py` return without
+error), the pods would be ready with the initial setup open.
+
+1. `bootstrap/state` and `bootstrap/arm-1` applied, `vm-env.sh authentik-secrets`
+   run ([bootstrap.md](bootstrap.md#steps-for-authentik-in-order)). The DNS record
+   exists from then on; the hostname shows a Cloudflare error until cloudflared runs.
+2. The pull request for `stacks/authentik` is planned and applied through Digger with
+   `tunnel_enabled = false` (the default): the Deployment `cloudflared` has no
+   replica.
+3. Check: the `Cluster` is healthy, `ContinuousArchiving` is true, the first `Backup`
+   completed, objects are in the bucket, pods run, no Service other than `ClusterIP`.
+4. Through a port-forward, from the laptop only (both ends on loopback):
+
+   ```sh
+   ssh -L 19000:127.0.0.1:19000 "$ARM1_SSH" \
+     sudo k3s kubectl -n authentik port-forward service/authentik-server 19000:80
+   ```
+
+   Open `http://127.0.0.1:19000/if/flow/initial-setup/`: it must refuse (a message
+   pointing to the root URL, no password form). Then `http://127.0.0.1:19000/`: it
+   must show the login page. Sign in as `akadmin` with the password typed into
+   `vm-env.sh` and enrol the second factor
+   ([After the first login](#authentik-login-and-recovery), step 1). If the setup
+   form appears, stop: do not open the tunnel.
+5. A second pull request sets the default of `tunnel_enabled` to `true`; Digger plans
+   and applies it, cloudflared starts. Then the outside checks of
+   [After the first login](#authentik-login-and-recovery), step 2.
+
+The initial-setup flow is closed twice over in authentik 2026.11.0 source (its docs
+do not say): the setup view redirects away once `Setup` is set, which the bootstrap
+does at the first start (`authentik/core/setup/views.py`, `signals.py`), and the
+flow's policy `default-oobe-password-usable` refuses unless the flow was started by
+that view and akadmin has no usable password
+(`blueprints/default/flow-oobe.yaml`).
+
+## Access
+
+For the owner, from the laptop. Placeholders: `auth.example.org` is the value of
+`TF_VAR_auth_hostname`, and `$ARM1_SSH` comes from `arm-1.vars`:
+
+```sh
+source ~/.config/infrastructure/arm-1.vars
+```
+
+Every command that runs on arm-1 goes over the owner's SSH session with
+`sudo k3s kubectl`; nothing needs a kubeconfig on the laptop or a new tool.
+
+### authentik login and recovery
+
+- Login page: `https://auth.example.org/`. Admin interface:
+  `https://auth.example.org/if/admin/`.
+- Admin user: `akadmin`. Its password is in the owner's password manager and in the
+  Vault (`authentik-admin-password`); arm-1 holds only its hash
+  (`authentik-bootstrap`). To read it from the Vault (owner only; **this prints the
+  akadmin password to the terminal**, so clear the screen afterwards and never run it
+  in a recorded or shared session):
+
+  ```sh
+  export OCI_CLI_PROFILE=DEFAULT OCI_CLI_AUTH=security_token
+  ~/.local/bin/oci session authenticate
+  vault=$(bootstrap/state/run.sh output -raw vault_id)
+  ~/.local/bin/oci secrets secret-bundle get-secret-bundle-by-name --vault-id "$vault" \
+    --secret-name authentik-admin-password --query 'data."secret-bundle-content".content' \
+    --raw-output | base64 -d; echo
+  ```
+
+- After the first login:
+  1. Enrol a second factor for akadmin: user interface (`/if/user/`), Settings, MFA
+     Devices; a WebAuthn key or TOTP.
+  2. From outside, open `https://auth.example.org/if/flow/initial-setup/`: it must
+     refuse (a message pointing to the root URL, no password form). Then open
+     `https://auth.example.org/`: it must show the login page, not the setup.
+  3. Keep `authentik-bootstrap`: the pods need it to start, and it is not used once
+     setup is done (see [Configuration](#configuration)).
+- Locked out: authentik's recovery key, a one-time login link for a user
+  ([I can't log in to authentik](https://docs.goauthentik.io/troubleshooting/login/),
+  `website/docs/troubleshooting/login.mdx` on branch `version-2026.11`):
+
+  ```sh
+  ssh "$ARM1_SSH" sudo k3s kubectl -n authentik exec deployment/authentik-worker -c worker -- \
+    ak create_recovery_key 10 akadmin
+  ```
+
+  The first argument is the validity in minutes (default 60), the second the user name
+  (`authentik/recovery/management/commands/create_recovery_key.py`, 2026.11). It
+  prints a path, `/recovery/use-token/<key>/`; open it under
+  `https://auth.example.org`. Anyone with that link is akadmin until it expires: it is
+  a secret.
+
+### PostgreSQL
+
+- No public endpoint. The Services `authentik-db-rw`, `authentik-db-ro` and
+  `authentik-db-r` are `ClusterIP`, and the policy `authentik-db-ingress` admits only
+  authentik, the operator and the cluster's own pods.
+- Database `authentik`, owned by the role `authentik` (password: Secret
+  `authentik-db-owner`, Vault `authentik-db-owner-password`). The superuser `postgres`
+  has no network password (`enableSuperuserAccess: false`); it logs in only through
+  the local socket inside the pod. CloudNativePG adds its own roles
+  `streaming_replica` and `cnpg_metrics_exporter`.
+- No `authentik-db-app` Secret: CloudNativePG makes `<cluster>-app` only when
+  `bootstrap.initdb.secret` is not set. When it does, the Secret holds `username`,
+  `user`, `password`, `dbname`, `host`, `port`, `pgpass`, `uri`, `jdbc-uri`,
+  `fqdn-uri` and `fqdn-jdbc-uri` (`pkg/specs/secrets.go`, release-1.31).
+- psql on the primary, as `postgres` over the local socket:
+
+  ```sh
+  ssh -t "$ARM1_SSH" 'sudo k3s kubectl -n authentik exec -it \
+    "$(sudo k3s kubectl -n authentik get pod -l cnpg.io/cluster=authentik-db,cnpg.io/instanceRole=primary -o name)" \
+    -c postgres -- psql authentik'
+  ```
+
+  The `kubectl cnpg psql` plugin does the same (`kubectl exec` with `psql` as
+  `postgres` in the primary pod, CloudNativePG docs "Launching psql"), so it is not
+  installed.
+- A local client on the laptop, through SSH and `kubectl port-forward`; both ends
+  listen on loopback only:
+
+  ```sh
+  ssh -L 15432:127.0.0.1:15432 "$ARM1_SSH" \
+    sudo k3s kubectl -n authentik port-forward service/authentik-db-rw 15432:5432
+  # second terminal; psql asks for the password of the role authentik
+  psql "host=127.0.0.1 port=15432 dbname=authentik user=authentik sslmode=require"
+  ```
+
+  `sslmode=require` because the server certificate names the Service, not
+  `127.0.0.1`. Needs TCP forwarding allowed in arm-1's sshd (the OpenSSH default).
+  Not yet tried.
+- Cluster and backup status:
+
+  ```sh
+  ssh "$ARM1_SSH" sudo k3s kubectl -n authentik get cluster authentik-db
+  ssh "$ARM1_SSH" sudo k3s kubectl -n authentik get cluster authentik-db \
+    -o "jsonpath={range .status.conditions[*]}{.type}={.status} {.reason}{'\n'}{end}"
+  ssh "$ARM1_SSH" sudo k3s kubectl -n authentik get backup -l cnpg.io/cluster=authentik-db
+  ssh "$ARM1_SSH" sudo k3s kubectl -n authentik get scheduledbackup authentik-db-daily
+  ```
+
+  `Ready`, `ContinuousArchiving` (WAL archiving works) and `LastBackupSucceeded` (the
+  latest base backup) should be `True` (CloudNativePG docs, troubleshooting, "Backup
+  and WAL archiving"). Each `Backup` object shows its phase; `completed` is good.
+
+### Secrets inventory
+
+**These commands print secrets to the terminal. Only the owner runs them; agents
+never do.** Each one reads the working copy on arm-1 over SSH and decodes it on the
+laptop. The Vault copy is read as in
+[secrets-and-rotation.md](secrets-and-rotation.md#reading-a-secret).
+
+```sh
+ssh "$ARM1_SSH" sudo k3s kubectl -n authentik get secret SECRET -o 'jsonpath={.data.KEY}' | base64 -d; echo
+```
+
+| Secret                     | Key                                 | Vault secret name                       |
+| -------------------------- | ----------------------------------- | --------------------------------------- |
+| `cloudflared-authentik`    | `token`                             | `authentik-tunnel-token`                |
+| `authentik-env`            | `AUTHENTIK_WEB__BASE_URL`           | `authentik-base-url`                    |
+| `backup-s3`                | `ACCESS_KEY_ID`                     | `authentik-backup-s3-access-key-id`     |
+| `backup-s3`                | `ACCESS_SECRET_KEY`                 | `authentik-backup-s3-secret-access-key` |
+| `backup-s3`                | `ENDPOINT_URL`                      | `authentik-backup-s3-endpoint`          |
+| `backup-s3`                | `REGION`                            | `authentik-backup-s3-region`            |
+| `authentik-secret-key`     | `AUTHENTIK_SECRET_KEY`              | `authentik-secret-key`                  |
+| `authentik-db-owner`       | `password`                          | `authentik-db-owner-password`           |
+| `authentik-db-owner`       | `username` (always `authentik`)     | none: fixed                             |
+| `authentik-bootstrap`      | `AUTHENTIK_BOOTSTRAP_PASSWORD_HASH` | `authentik-bootstrap-password-hash`     |
+| none: Vault only           | akadmin password                    | `authentik-admin-password`              |
+| `authentik-db-ca`          | `ca.crt`, `ca.key`                  | none: made by CloudNativePG             |
+| `authentik-db-server`      | `tls.crt`, `tls.key`                | none: made by CloudNativePG             |
+| `authentik-db-replication` | `tls.crt`, `tls.key`                | none: made by CloudNativePG             |
+
+The CloudNativePG certificates have no Vault copy: the operator makes new ones for a
+rebuilt cluster, and authentik reads the CA from the Secret. Where each value comes
+from and how to rotate it:
+[secrets-and-rotation.md](secrets-and-rotation.md#authentik-on-arm-1).
+`bootstrap/arm-1/vm-env.sh check` compares the working copies with the Vault copies
+without printing them, and the Vault's akadmin password with the bootstrap hash.
+
+### Oracle Vault
+
+The ten Vault secrets are in the vault `secret-store` from `bootstrap/state`. The
+owner reads and writes them with the OCI CLI session from `oci session authenticate`
+(`~/.local/bin/oci`, `OCI_CLI_PROFILE=DEFAULT`, `OCI_CLI_AUTH=security_token`); the
+commands, the Console path, the free-tier limits, the naming scheme and what the CI
+user may do there are in
+[secrets-and-rotation.md](secrets-and-rotation.md#oracle-vault). After a rebuild of
+arm-1, `bootstrap/arm-1/vm-env.sh restore-secrets` writes every Secret above from its
+Vault copy.
+
+## Disaster recovery
+
+- arm-1 rebuilt: `bootstrap/arm-1/vm-env.sh restore-secrets` writes every Secret from
+  its Vault copy ([Oracle Vault](#oracle-vault)); then the stack is applied again.
+- Database: restore from the bucket with CloudNativePG's recovery bootstrap. Not yet
+  written or tried.
+- Bootstrap hash: authentik validates it only on a fresh install (empty database;
+  `signals.py` returns before the check once `Setup` is set). If authentik moves to a
+  Django whose PBKDF2 iteration default differs from the 1,000,000 of Django 5.2, a
+  fresh install with the stored hash refuses to start (`ImproperlyConfigured`,
+  failing closed). Then regenerate the hash, as the owner on the laptop:
+
+  1. Add a new Vault version of `authentik-bootstrap-password-hash`, made from the
+     Vault's `authentik-admin-password` with the new iteration count. The password
+     and the hash pass only through pipes, never an argument or a file:
+
+     ```sh
+     export OCI_CLI_PROFILE=DEFAULT OCI_CLI_AUTH=security_token
+     oci=~/.local/bin/oci
+     $oci session authenticate
+     vault=$(bootstrap/state/run.sh output -raw vault_id)
+     compartment=$(bootstrap/state/run.sh output -raw vault_compartment_id)
+     n=1200000 # the new Django PBKDF2 default; check the authentik release notes
+     id=$($oci vault secret list --compartment-id "$compartment" --vault-id "$vault" \
+       --name authentik-bootstrap-password-hash --lifecycle-state ACTIVE \
+       --query 'data[0].id' --raw-output)
+     $oci secrets secret-bundle get-secret-bundle-by-name --vault-id "$vault" \
+       --secret-name authentik-admin-password \
+       --query 'data."secret-bundle-content".content' --raw-output |
+       python3 -I -c 'import base64, hashlib, json, secrets, string, sys
+     n = int(sys.argv[1])
+     pw = base64.b64decode(sys.stdin.read())
+     salt = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(22))
+     digest = base64.b64encode(hashlib.pbkdf2_hmac("sha256", pw, salt.encode(), n)).decode()
+     h = "pbkdf2_sha256$%d$%s$%s" % (n, salt, digest)
+     print(json.dumps({"secretContentContent": base64.b64encode(h.encode()).decode()}))' "$n" |
+       $oci vault secret update-base64 --secret-id "$id" --force \
+         --wait-for-state ACTIVE --from-json file:///dev/stdin >/dev/null
+     ```
+
+  2. Unless arm-1 was rebuilt, delete the old Secret by hand first:
+     `authentik-bootstrap` is a "once" Secret, and `restore-secrets` refuses one that
+     differs from its Vault copy ("differs from the Vault copy; nothing written").
+
+     ```sh
+     ssh "$ARM1_SSH" sudo k3s kubectl -n authentik delete secret authentik-bootstrap
+     ```
+
+  3. `bootstrap/arm-1/vm-env.sh restore-secrets` writes it again from the Vault, then
+     `ssh "$ARM1_SSH" sudo k3s kubectl -n authentik rollout restart deployment
+     authentik-server authentik-worker`.
+  4. Change the iteration count in `bootstrap/arm-1/vm-env.sh` to the new default in
+     a pull request, for hashes made later. `vm-env.sh check` then compares the
+     password with the new hash.
+
+  Not yet tried.
+
+## Not yet tested
+
+- Anything against the cluster: the plan, the apply, the pods, the policies.
+- Backups and WAL archiving against Oracle: path-style through `AWS_ENDPOINT_URL_S3`,
+  the checksum settings, the region from the Secret; the WAL volume per day; a
+  restore.
+- `verify-full` against CloudNativePG's server certificate.
+- authentik 2026.11 on Kubernetes 1.37; the bootstrap hash accepted by authentik
+  (checked against Django 5.2.20 offline only).
+- cloudflared with a read-only root file system, its `/ready` probe, and
+  `--post-quantum` in the pod.
+- That the policies leave the operator, the plugin and the probes working.
+- That the bootstrap is applied before the first request reaches a server process:
+  gunicorn's first worker applies it at start-up, and the tunnel starts only after the
+  release is ready; a second worker serving earlier is not excluded.
+- Upgrades of the chart and of PostgreSQL minor versions.
+- The access commands above: psql through `kubectl exec`, the port-forward through
+  SSH, `create_recovery_key` in the worker, the MFA menu path.
+- The first-login port-forward: that `kubectl port-forward` reaches the server
+  despite `default-deny-ingress`, and that authentik serves login on
+  `127.0.0.1:19000` although its base URL is the public hostname (it may redirect
+  there; then the check waits for the tunnel).
+- The security contexts of server and worker (`runAsNonRoot` as user 1000, no
+  privilege escalation, no capabilities, `RuntimeDefault` seccomp) on the real pods;
+  checked by rendering the chart only. Namespace `authentik` enforces Pod Security
+  `baseline` and warns on `restricted`.
+- The request estimate and alarm 3.
+- That the initial-setup flow refuses from outside after the first start (step 2 of
+  the first login checks it).
+- Versioning with Barman Cloud through Oracle's S3 API: deletes leave delete markers,
+  listings hide them; the undelete commands in
+  [bootstrap.md](bootstrap.md#recovering-deleted-backup-objects).
+- CloudNativePG taking the owner's password from `authentik-db-owner`, and applying a
+  changed one.

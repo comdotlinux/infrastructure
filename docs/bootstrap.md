@@ -75,8 +75,8 @@ Lessons from the apply, kept as comments in `bootstrap/state/main.tf`:
 
 ### Backups for authentik (`backup.tf`)
 
-Written, tested with `tofu validate` only; not yet applied. For the database of
-`stacks/authentik` (planned), all on the laptop because the CI
+Applied from the laptop on 2026-12-13. For the database of `stacks/authentik`, all
+on the laptop because the CI
 user has no Object Storage or IAM rights:
 
 - the compartment `authentik-backups`, a child of the root compartment, and the
@@ -159,14 +159,15 @@ estimate).
 Oracle's Always Free resources page lists 500 million Monitoring ingestion and 1
 billion retrieval data points and 1000 email notifications a month.
 
-Not yet tested: that Oracle accepts the lifecycle policy with the bucket condition on
-the service permission (if not, the apply of the lifecycle rule fails with a
-permissions error); that `PutRequests` carries the bucket's `resourceDisplayName`
-dimension as the query expects; that the absence alarm fires and resets as
-described. Oracle emits bucket metrics only once the bucket holds an object, so
-no alarm can fire before the first backup. That an alarm accepts `AllRequests`,
-which Oracle lists under "custom query metric charts" of Metrics Explorer. That the
-compartment quota applies on top of the tenancy quota as described. That Oracle's S3
+The apply on 2026-12-13 showed that Oracle accepts the lifecycle policy with the
+bucket condition on the service permission, the compartment quota, and an alarm on
+`AllRequests[1d]`; the owner confirmed the email subscription.
+
+Not yet tested: that `PutRequests` carries the bucket's `resourceDisplayName`
+dimension as the query expects; that the alarms fire and the absence alarm resets as
+described. Oracle emits bucket metrics only once the bucket holds an object, so no
+alarm can fire before the first backup. That the compartment quota applies on top of
+the tenancy quota as described. That Oracle's S3
 Compatibility API
 behaves like the native API with versioning (a `DeleteObjects` without version IDs
 makes delete markers; `ListObjectsV2`, which Barman Cloud uses, hides delete-marked
@@ -268,14 +269,15 @@ tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.
 - `scripts/arm1-kube.sh`: opens the k3s API through the tunnel for a Digger job; ran
   for the `stacks/platform` plan and apply
   ([k3s.md](k3s.md#kubeconfig-for-later-stacks)).
-- `authentik.tf` (laptop; written, not yet applied): a third tunnel, `authentik`, for
+- `authentik.tf` (laptop; applied on 2026-12-13): a third tunnel, `authentik`, for
   authentik's public login page, with one route, the authentik hostname to
   `http://authentik-server.authentik.svc.cluster.local:80`, and a 404 for everything
   else; its DNS record. No Access application: the page is public and authentik
   authenticates. cloudflared for this tunnel runs inside the cluster
   (`stacks/authentik`), so its token never reaches arm-1's disk outside Kubernetes.
-- `vm-env.sh authentik-secrets`, `restore-secrets` and `check` (laptop; written,
-  tested with stubs, not yet run): the Oracle Vault copies, the namespace `authentik`
+- `vm-env.sh authentik-secrets`, `restore-secrets` and `check` (laptop;
+  `authentik-secrets` and `check` ran on 2026-12-13, `restore-secrets` not yet): the
+  Oracle Vault copies, the namespace `authentik`
   and its Secrets. See [Secrets for authentik](#secrets-for-authentik).
 
 `arm-1.vars` exports `TF_VAR_cloudflare_account_id`, `TF_VAR_cloudflare_zone_id`,
@@ -463,7 +465,7 @@ From the repository root on the laptop. First add `TF_VAR_alarm_email` to
 `bootstrap.vars` and `TF_VAR_auth_hostname` to `arm-1.vars`.
 
 ```sh
-bootstrap/state/run.sh plan -out=authentik.tfplan   # expected: 13 to add, 0 to change, 0 to destroy
+bootstrap/state/run.sh plan -out=authentik.tfplan   # expected: 13 to add, 1 to change, 0 to destroy
 bootstrap/state/run.sh apply authentik.tfplan
 # confirm the subscription in the email from Oracle Notifications
 bootstrap/arm-1/run.sh plan -out=authentik.tfplan   # expected: 3 to add, 0 to change, 0 to destroy
@@ -474,5 +476,12 @@ bootstrap/arm-1/vm-env.sh check                     # nine "match", then the aka
 bootstrap/arm-1/vm-env.sh status                    # lists the six Secret names
 ```
 
-Plan files are encrypted and gitignored (`*.tfplan`). Any "destroy" or "must be
-replaced" in either plan is a stop. Not yet run.
+Plan files are encrypted and gitignored (`*.tfplan`). The one change in
+`bootstrap/state` is `oci_identity_policy.github_ci`, updated in place: its secret
+statements gain the `authentik-*` exclusion and `inspect secrets`. Any other change,
+any "destroy" or "must be replaced" in either plan is a stop.
+
+Run on 2026-12-13: `bootstrap/state` 13 added and 1 changed (`github_ci`), the email
+subscription confirmed, `bootstrap/arm-1` 3 added, `authentik-secrets` created the
+10 Vault secrets, applied the 6 Secrets and labelled the namespace, and `check`
+printed all match.

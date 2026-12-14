@@ -4,6 +4,9 @@ No secret is in this repository. Every OpenTofu variable or output that carries 
 secret or an account identifier is `sensitive = true`, because Digger posts plans as
 public pull request comments.
 
+How to reach authentik and its database, and how to read each of its secrets:
+[authentik.md](authentik.md#access).
+
 Secrets live in three kinds of places:
 
 - the GitHub environment `production`: only what a Digger job needs before it can
@@ -209,7 +212,8 @@ Either one cuts CI off from arm-1; open sessions run until they end.
 
 ## authentik on arm-1
 
-Written, not yet applied. The Secrets of the namespace `authentik`
+Made on 2026-12-13 by `vm-env.sh authentik-secrets`; nothing in the cluster uses
+them yet. The Secrets of the namespace `authentik`
 ([bootstrap.md](bootstrap.md#secrets-for-authentik)) never pass through GitHub or a
 pipeline state: they are made on the laptop or come from the laptop's local OpenTofu
 state, get an Oracle Vault copy, and reach the cluster over the owner's SSH session.
@@ -294,8 +298,8 @@ writes anything to arm-1. Afterwards `bootstrap/arm-1/vm-env.sh check` must prin
 The vault from `bootstrap/state`: a shared vault (`DEFAULT` type) with a
 software-protected AES-256 master key, both free. The plan fails if either changes to
 a paid type, and the quota `no-private-vault` forbids paid Virtual Private Vaults.
-Applied; empty until `vm-env.sh authentik-secrets` first runs (not yet run). After that
-run it holds the ten authentik secrets above.
+Applied. Since `vm-env.sh authentik-secrets` ran on 2026-12-13 it holds the ten
+authentik secrets above.
 
 - Values that must not be in any OpenTofu state are written from the laptop with the
   owner's OCI CLI session, as `vm-env.sh` does for authentik.
@@ -340,8 +344,9 @@ and descriptions hold no values or identifiers.
   copy; the working copies on arm-1 stay readable from CI (see
   [authentik on arm-1](#authentik-on-arm-1)). No pipeline reads the Vault yet. A request that carries no secret name fails the
   condition and is declined ("Variables Not Applicable to a Request Result in a
-  Declined Request", same page); listing works through `inspect secrets`. Not yet
-  tested: that Oracle evaluates `!=` against a pattern as written, and whether
+  Declined Request", same page); listing works through `inspect secrets`. Oracle
+  accepted the statements with `!=` against the pattern (apply on 2026-12-13). Not yet
+  tested: that it evaluates them as intended, and whether
   `CreateSecret` carries `target.secret.name` (if not, CI cannot create secrets until
   the policy grants it separately).
 
@@ -438,8 +443,8 @@ options: OCI CLI reference for
 [`get-secret-bundle-by-name`](https://docs.oracle.com/en-us/iaas/tools/oci-cli/latest/oci_cli_docs/cmdref/secrets/secret-bundle/get-secret-bundle-by-name.html)
 and [`session validate`](https://docs.oracle.com/en-us/iaas/tools/oci-cli/latest/oci_cli_docs/cmdref/session/validate.html).
 The request bodies were checked offline against a local stand-in server with OCI CLI
-3.98.0: the content arrives in the body, not in the command line. Not yet run against
-the vault.
+3.98.0: the content arrives in the body, not in the command line. First run against
+the vault on 2026-12-13 (`authentik-secrets`, `check`).
 
 ### Secrets not in the Vault
 

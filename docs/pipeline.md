@@ -30,7 +30,7 @@ is mergeable and not diverged, no apply after merge, no draft pull requests.
 
 ## Projects
 
-`digger.yml` has three projects, each with its own state key in the same bucket and the
+`digger.yml` has four projects, each with its own state key in the same bucket and the
 same state and plan encryption:
 
 - `oci` (`stacks/oci`): VMs, network, quotas, budget. Planned and applied.
@@ -39,6 +39,9 @@ same state and plan encryption:
 - `platform` (`stacks/platform`): cert-manager, the CloudNativePG operator and the
   Barman Cloud Plugin, with Helm over the k3s API ([platform.md](platform.md)).
   `depends_on: [k3s]`. Planned and applied through Digger on a pull request.
+- `authentik` (`stacks/authentik`): authentik, its PostgreSQL cluster, backups and
+  public tunnel, with Helm and the kubernetes provider over the k3s API
+  ([authentik.md](authentik.md)). `depends_on: [platform]`. Not yet applied.
 
 Before the Digger step, the job installs `cloudflared` (release binary pinned by
 version and SHA-256, the same version as on arm-1) into `$RUNNER_TEMP/bin`, copies
@@ -47,9 +50,10 @@ puts that directory on `PATH`. The Digger step gets `TF_VAR_kube_hostname` and t
 values `arm1-ssh.sh` reads, from the `ARM1_*` secrets; the service token under
 cloudflared's names `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`. The
 `ARM1_*` secrets are available to every Digger job, including the `oci` project's.
-For the `platform` project only, a
+For the `platform` and `authentik` projects only, a
 step before Digger runs `scripts/arm1-kube.sh` from `.trusted`: the k3s API on
-`127.0.0.1:6443` through the tunnel and `KUBE_CONFIG_PATH` for the helm provider
+`127.0.0.1:6443` through the tunnel and `KUBE_CONFIG_PATH` for the helm and
+kubernetes providers
 ([k3s.md](k3s.md#kubeconfig-for-later-stacks)).
 After the Digger step, `k3s install log` prints from `$RUNNER_TEMP/k3s-install.log`,
 if a k3s install ran, only the lines with the fixed prefixes of the install script
