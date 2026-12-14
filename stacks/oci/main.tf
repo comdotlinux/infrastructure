@@ -17,7 +17,6 @@ resource "oci_core_vcn" "primary" {
 }
 
 resource "oci_core_security_list" "primary" {
-  #checkov:skip=CKV_OCI_19:SSH from anywhere is deliberate (dynamic client IP); key-only login with a smartcard key
   compartment_id = var.tenancy_ocid
   vcn_id         = oci_core_vcn.primary.id
   display_name   = "Default Security List for primary"
@@ -27,17 +26,9 @@ resource "oci_core_security_list" "primary" {
     protocol    = "all"
   }
 
-  # SSH only. No other inbound port is opened: web traffic arrives through
-  # Cloudflare tunnels, which connect outbound.
-  ingress_security_rules {
-    source   = "0.0.0.0/0"
-    protocol = "6"
-    tcp_options {
-      min = 22
-      max = 22
-    }
-  }
-
+  # No inbound TCP port is open. Web traffic and the owner's SSH arrive through
+  # Cloudflare tunnels, which connect outbound (docs/ssh-access.md). Break-glass:
+  # `just break-glass-open` adds port 22 for the owner's current IP only.
   ingress_security_rules {
     source   = "0.0.0.0/0"
     protocol = "1"

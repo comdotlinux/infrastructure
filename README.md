@@ -28,7 +28,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | `stacks/k3s`: containerd AppArmor profile (v2.3.8 rendering) on arm-1          | planned and applied through the pipeline (2026-12-14): profile loaded in enforce mode; CloudNativePG postgres starts with it                     |
 | `stacks/platform`: cert-manager, CloudNativePG operator, Barman Cloud Plugin   | planned and applied through the pipeline (3 releases); all pods Running, plugin certificates Ready; upgrade not yet run                          |
 | `stacks/authentik`: PostgreSQL 18, backups, authentik, public tunnel           | applied (2026-12-14): database healthy, two backups completed, first login done; tunnel on (#32), outside checks passed                          |
-| SSH via Cloudflare Access for the owner, both VMs; break-glass recipes         | built, not yet used; port 22 still open ([docs/ssh-access.md](docs/ssh-access.md))                                                               |
+| SSH via Cloudflare Access for the owner, both VMs; break-glass recipes         | in use since 2026-12-14; port 22 closed once applied, not yet applied ([docs/ssh-access.md](docs/ssh-access.md))                                 |
 | Restore test of the authentik database                                         | run from the laptop (2026-12-14): latest backup restored into a test cluster, `check` PASS, test cluster removed                                 |
 | Google sign-in, applications (milestone 2, step 6)                             | planned                                                                                                                                          |
 
@@ -67,7 +67,7 @@ flowchart LR
   cnpg -.->|Barman backups, applied| os
   user([Visitors]) --> cf2[Cloudflare tunnel] --> cfd2
   gha -.->|SSH, k3s API: Access service token| cf3[Cloudflare tunnel + Access] -.-> cfd3
-  dev -.->|SSH: Access email PIN<br/>built, not yet used| cf4[Cloudflare tunnels + Access] -.-> cfd3
+  dev -.->|SSH: Access passkey or email PIN<br/>in use| cf4[Cloudflare tunnels + Access] -.-> cfd3
   cf4 -.-> cfd1
   cfd1 -.->|owner SSH| sshd1[sshd :22]
 ```
@@ -98,8 +98,9 @@ flowchart LR
   Cloud Plugin with Helm, over the k3s API through the same tunnel
   ([docs/platform.md](docs/platform.md); applied through the pipeline).
 - **Ingress** uses Cloudflare tunnels: `cloudflared` connects outbound, so no inbound
-  port other than SSH is open on either VM. Every tunnel runs with `--post-quantum`.
-- **Owner SSH** (built, not yet used; port 22 still open): a hostname per VM on the
+  TCP port is open on either VM once the pull request that closes port 22 is applied
+  (until then only 22 is). Every tunnel runs with `--post-quantum`.
+- **Owner SSH** (in use since 2026-12-14; port 22 closed once applied): a hostname per VM on the
   existing tunnels, each behind its own Access application that lets only the
   owner's email in (passkeys, one-time PIN as fallback). The laptop uses `cloudflared access ssh` as
   ProxyCommand; `just ssh-config` prints the Host blocks. Break-glass: `just
