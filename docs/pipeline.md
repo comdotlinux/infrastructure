@@ -16,7 +16,7 @@ through Digger on 2026-12-13, with no changes. What has run and what has not:
    approval of the `production` environment.
 4. The job logs in to OCI with the GitHub OIDC token
    (`scripts/oci-oidc-login.sh`), runs OpenTofu and comments the result on the pull
-   request. For `stacks/oci` it first refuses while a break-glass SSH rule is on the
+   request. For jobs in `stacks/oci` it first refuses while a break-glass SSH rule is on the
    security list (`scripts/break-glass-guard.sh`,
    [ssh-access.md](ssh-access.md#break-glass)).
 
@@ -49,11 +49,19 @@ same state and plan encryption:
 Before the Digger step, the job installs `cloudflared` (release binary pinned by
 version and SHA-256, the same version as on arm-1) into `$RUNNER_TEMP/bin`, copies
 `scripts/arm1-ssh.sh` from the default branch's checkout (`.trusted`) next to it, and
-puts that directory on `PATH`. The Digger step gets `TF_VAR_kube_hostname` and the
-values `arm1-ssh.sh` reads, from the `ARM1_*` secrets; the service token under
-cloudflared's names `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`. The
-`ARM1_*` secrets are available to every Digger job, including the `oci` project's.
-For the `platform` and `authentik` projects only, a
+puts that directory on `PATH`. A step `Project directory` reads the job's
+`.job.projectDir` (the project's `dir` in `digger.yml`) from the event file, drops a
+leading `./` and a trailing `/`, and gives it to the later steps as
+`steps.project.outputs.dir`; it fails if the spec has none. The steps below key on
+that directory, not on the project name.
+
+Secret scoping: only a `stacks/k3s` job's Digger step gets `TF_VAR_kube_hostname` and
+the values `arm1-ssh.sh` reads, from the `ARM1_*` secrets, with the service token
+under cloudflared's names `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`.
+For every other directory each of these variables is an empty string (an expression
+`dir == 'stacks/k3s' && secret || ''` per variable), so the SSH private key and the
+Access service token never reach a `stacks/oci` job. For `stacks/platform` and
+`stacks/authentik` only, a
 step before Digger runs `scripts/arm1-kube.sh` from `.trusted`: the k3s API on
 `127.0.0.1:6443` through the tunnel and `KUBE_CONFIG_PATH` for the helm and
 kubernetes providers

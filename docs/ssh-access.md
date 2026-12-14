@@ -1,8 +1,9 @@
 # Owner SSH through Cloudflare Access
 
 Status: applied; owner SSH through Access was tested on both VMs on 2026-12-14. The
-pull request "Close public port 22" removes the public port 22 rule from the security
-list in `stacks/oci`; the port is closed once that pull request is applied. Everything
+pull request "Close public port 22" removed the public port 22 rule from the security
+list in `stacks/oci`; applied on 2026-12-14, then checked: TCP 22 is filtered from
+outside on both VMs and SSH through the tunnel works. Everything
 else here is laptop-only: Cloudflare is managed in `bootstrap/arm-1` and
 `bootstrap/micro-1`, which the pipeline never runs.
 
@@ -131,8 +132,8 @@ the tunnel.
 You may name the Host aliases freely; `ARM1_SSH` and `MICRO1_SSH` must point at the
 alias you chose.
 
-Port 22 is closed by the pull request "Close public port 22" (the plan's step 7,
-part B).
+Port 22 was closed by the pull request "Close public port 22" (the plan's step 7,
+part B), applied and checked on 2026-12-14.
 
 ## First login of the day
 
@@ -154,8 +155,9 @@ just break-glass-close   # remove it again
 
 `scripts/break-glass-ssh.sh` finds the security list through the VMs' subnet `public`
 (exactly one AVAILABLE subnet of that name with exactly one security list, which must
-carry the name from `stacks/oci/main.tf`), not by the list's name: the tenancy has a
-second, unmanaged VCN whose security list has the same name. It reads the address from `https://1.1.1.1/cdn-cgi/trace` over IPv4,
+carry the name from `stacks/oci/main.tf`), not by the list's name: the tenancy had a
+second, unmanaged VCN whose security list had the same name (a leftover with port 22
+open; deleted on 2026-12-14). It reads the address from `https://1.1.1.1/cdn-cgi/trace` over IPv4,
 refuses while Cloudflare WARP is on (the trace must say `warp=off`; through WARP the
 address would be Cloudflare's) and bypasses any proxy (`--noproxy '*'`), prints the
 exact rule it adds or removes and the rule counts, and asks before it
@@ -176,10 +178,10 @@ public pull request comment and would show the address. So: run
 Digger plans `stacks/oci` only when a pull request changes it; there is no scheduled
 drift check.
 
-A second net in the pipeline: for the `oci` project, the Digger job runs
+A second net in the pipeline: for jobs in `stacks/oci` (spec `.job.projectDir`), the Digger job runs
 `scripts/break-glass-guard.sh` after the OCI login and before Digger. It reads every
-security list with the name from `stacks/oci/main.tf`, both the managed one and the
-unmanaged one of the same name (one signed GET to the OCI API with the job's session; the runner has no
+security list with the name from `stacks/oci/main.tf`, so also any unmanaged list of
+the same name (none since the leftover VCN was deleted on 2026-12-14; one signed GET to the OCI API with the job's session; the runner has no
 OCI CLI; the CI user's `read virtual-network-family` covers it) and fails the job if
 any ingress rule carries the break-glass description, before any plan is made. Its
 output names only that description and a count, never an address or OCID. The

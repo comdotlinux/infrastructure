@@ -258,8 +258,8 @@ resource "kubernetes_manifest" "cloudflared" {
 
 # --- Network policies -------------------------------------------------------------
 # k3s enforces them (its embedded policy controller; stacks/k3s does not disable it).
-# Ingress only; egress stays open. Traffic from the node (kubelet probes) is always
-# allowed.
+# Ingress for every pod; egress only for authentik (authentik_egress). Traffic from
+# the node (kubelet probes) is always allowed.
 
 resource "kubernetes_manifest" "deny_ingress" {
   manifest = {
@@ -310,6 +310,38 @@ resource "kubernetes_manifest" "db_ingress" {
         },
         {
           from = [{ podSelector = { matchLabels = { "cnpg.io/cluster" = local.db } } }]
+        },
+      ]
+    }
+  }
+}
+
+# authentik server and worker: anywhere except link-local, so no pod reaches the
+# instance metadata service (169.254.169.254) even if authentik is tricked into a
+# request there. DNS and PostgreSQL are listed by pod as well, so they keep working
+# whether or not the policy controller matches pod addresses against ipBlock.
+resource "kubernetes_manifest" "authentik_egress" {
+  manifest = {
+    apiVersion = "networking.k8s.io/v1"
+    kind       = "NetworkPolicy"
+    metadata   = { name = "authentik-egress", namespace = local.namespace }
+    spec = {
+      podSelector = { matchLabels = { "app.kubernetes.io/name" = "authentik" } }
+      policyTypes = ["Egress"]
+      egress = [
+        {
+          to = [{
+            namespaceSelector = { matchLabels = { "kubernetes.io/metadata.name" = "kube-system" } }
+            podSelector       = { matchLabels = { "k8s-app" = "kube-dns" } }
+          }]
+          ports = [{ port = 53, protocol = "UDP" }, { port = 53, protocol = "TCP" }]
+        },
+        {
+          to    = [{ podSelector = { matchLabels = { "cnpg.io/cluster" = local.db } } }]
+          ports = [{ port = 5432, protocol = "TCP" }]
+        },
+        {
+          to = [{ ipBlock = { cidr = "0.0.0.0/0", except = ["169.254.0.0/16"] } }]
         },
       ]
     }
