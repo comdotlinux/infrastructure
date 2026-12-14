@@ -31,7 +31,7 @@ added, 0 changed, 0 destroyed." What was checked: [Tested](#tested).
   node; no CPU limits. Every service is `ClusterIP`; no `NodePort`, `LoadBalancer`,
   `hostPort` or `hostNetwork` (checked by rendering the charts with these values).
 - Not in this stack: a database cluster, an object store, credentials. They come with
-  `stacks/authentik` ([authentik.md](authentik.md), not yet applied).
+  `stacks/authentik` ([authentik.md](authentik.md), applied 2026-12-14).
 
 Order: the plugin's release depends on cert-manager. In `digger.yml` the project
 `platform` has `depends_on: [k3s]`: when one pull request changes both, Digger runs
@@ -110,6 +110,5 @@ On 2026-12-13, through Digger on a pull request:
 ## Not yet tested
 
 - A chart upgrade by a version bump.
-- A database cluster and backups ([authentik.md](authentik.md), not yet applied).
 - Whether `cloudflared access tcp` negotiated the hybrid post-quantum key exchange
   with Cloudflare's edge.
