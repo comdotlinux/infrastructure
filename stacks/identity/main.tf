@@ -232,7 +232,9 @@ resource "authentik_provider_oauth2" "oidc_demo" {
   # The test client's callback (pkg/client.go: OIDC_ROOT_URL + /auth/callback).
   allowed_redirect_uris = [{
     matching_mode = "strict"
-    url           = "${data.kubernetes_secret_v1.oidc_demo.data["OIDC_ROOT_URL"]}/auth/callback"
+    # authentik fills in "authorization" by default; set it so plans show no diff.
+    redirect_uri_type = "authorization"
+    url               = "${data.kubernetes_secret_v1.oidc_demo.data["OIDC_ROOT_URL"]}/auth/callback"
   }]
 }
 
