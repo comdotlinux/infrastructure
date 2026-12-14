@@ -44,11 +44,13 @@ code=${resp##*$'\n'}
 body=${resp%$'\n'*}
 [[ $code == 200 ]] || die "OCI API answered HTTP $code"
 
-count=$(jq -r --arg m "$marker" 'if length == 1 then [.[0].ingressSecurityRules[] | select(.description == $m)] | length else "lists:\(length)" end' <<<"$body" 2>/dev/null) ||
+# Every list of that name is checked: the tenancy has two (an unmanaged VCN with the
+# same names), and a marked rule on either would be wrong. Prints "<lists> <rules>".
+counts=$(jq -r --arg m "$marker" '"\(length) \([.[].ingressSecurityRules[] | select(.description == $m)] | length)"' <<<"$body" 2>/dev/null) ||
   die "the OCI API answer is not a list of security lists" # jq's message could quote a value
-[[ $count =~ ^([0-9]+|lists:[0-9]+)$ ]] || die "the OCI API answer is not a list of security lists"
-case $count in
-  0) echo "break-glass-guard: no break-glass rule on the security list" ;;
-  lists:*) die "need exactly one security list named as in stacks/oci, found ${count#lists:}" ;;
-  *) die "$count rule(s) with description '$marker' on the security list: run 'just break-glass-close' on the laptop, then run this job again" ;;
-esac
+[[ $counts =~ ^([0-9]+)\ ([0-9]+)$ ]] || die "the OCI API answer is not a list of security lists"
+lists=${BASH_REMATCH[1]} rules=${BASH_REMATCH[2]}
+((lists > 0)) || die "no security list named as in stacks/oci"
+((rules == 0)) ||
+  die "$rules rule(s) with description '$marker' on the security lists: run 'just break-glass-close' on the laptop, then run this job again"
+echo "break-glass-guard: checked $lists security list(s), no break-glass rule"

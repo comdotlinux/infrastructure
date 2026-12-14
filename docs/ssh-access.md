@@ -152,8 +152,10 @@ ssh <user>@<public IP of the VM>
 just break-glass-close   # remove it again
 ```
 
-`scripts/break-glass-ssh.sh` finds the security list by its name from
-`stacks/oci/main.tf`, reads the address from `https://1.1.1.1/cdn-cgi/trace` over IPv4,
+`scripts/break-glass-ssh.sh` finds the security list through the VMs' subnet `public`
+(exactly one AVAILABLE subnet of that name with exactly one security list, which must
+carry the name from `stacks/oci/main.tf`), not by the list's name: the tenancy has a
+second, unmanaged VCN whose security list has the same name. It reads the address from `https://1.1.1.1/cdn-cgi/trace` over IPv4,
 refuses while Cloudflare WARP is on (the trace must say `warp=off`; through WARP the
 address would be Cloudflare's) and bypasses any proxy (`--noproxy '*'`), prints the
 exact rule it adds or removes and the rule counts, and asks before it
@@ -175,8 +177,9 @@ Digger plans `stacks/oci` only when a pull request changes it; there is no sched
 drift check.
 
 A second net in the pipeline: for the `oci` project, the Digger job runs
-`scripts/break-glass-guard.sh` after the OCI login and before Digger. It reads the
-security list (one signed GET to the OCI API with the job's session; the runner has no
+`scripts/break-glass-guard.sh` after the OCI login and before Digger. It reads every
+security list with the name from `stacks/oci/main.tf`, both the managed one and the
+unmanaged one of the same name (one signed GET to the OCI API with the job's session; the runner has no
 OCI CLI; the CI user's `read virtual-network-family` covers it) and fails the job if
 any ingress rule carries the break-glass description, before any plan is made. Its
 output names only that description and a count, never an address or OCID. The

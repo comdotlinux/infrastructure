@@ -69,7 +69,11 @@ grep -qF "1 rule(s) with description '$marker'" "$tmp/out.$n" || fail "message d
 FAKE_BODY=$(lists "$glass, $glass") check 1 "refuses with two break-glass rules"
 FAKE_BODY='[]' check 1 "refuses no security list"
 FAKE_BODY="$(lists "$managed" | sed 's/^\[//;s/\]$//'),$(lists "$managed" | sed 's/^\[//;s/\]$//')" check 1 "refuses an answer that is not a list"
-FAKE_BODY="[$(lists "$managed" | sed 's/^\[//;s/\]$//'),$(lists "$managed" | sed 's/^\[//;s/\]$//')]" check 1 "refuses two security lists"
+two() { printf '[%s,%s]' "$(lists "$1" | sed 's/^\[//;s/\]$//')" "$(lists "$2" | sed 's/^\[//;s/\]$//')"; }
+FAKE_BODY=$(two "$managed" "$managed") check 0 "two security lists, none marked"
+grep -qF "checked 2 security list(s)" "$tmp/out.$n" || fail "case $n: count of lists not shown"
+FAKE_BODY=$(two "$managed" "$managed, $glass") check 1 "refuses a break-glass rule on the second list"
+FAKE_BODY=$(two "$glass" "$managed") check 1 "refuses a break-glass rule on the first list"
 FAKE_BODY='{"code": "NotAuthorizedOrNotFound", "message": "ocid1.securitylist.oc1..secret"}' FAKE_CODE=404 check 1 "refuses an HTTP error without printing the body"
 FAKE_BODY='[{"ingressSecurityRules": "198.51.100.7/32"}]' check 1 "refuses a malformed answer without printing it"
 FAKE_BODY='{"ingressSecurityRules": [{"source": "198.51.100.7/32"}]}' check 1 "refuses an object answer without printing it"
