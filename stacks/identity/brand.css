@@ -1,0 +1,78 @@
+/* Flow pages (login): the footer link to /cdn-cgi/trace as a ribbon across the
+   top-right corner. Brand CSS reaches the whole UI, so every selector names the flow
+   footer ("flow-links", "site-footer"), which only flow pages render.
+   authentik escapes the HTML characters lower-than, greater-than and ampersand in
+   brand CSS: no child combinator, no nesting, no "width greater than" media queries. */
+
+/* The footer's drop-shadow filter makes it the containing block of position: fixed
+   (and clips it). Without the filter the ribbon is fixed to the viewport. */
+footer[name="site-footer"] {
+  filter: none !important;
+}
+
+ak-flow-executor::part(footer) {
+  filter: none !important;
+}
+
+/* The same drop-shadow back on "Powered by authentik", the last item (layout.css). */
+@media (min-width: 36.26rem) and (min-height: 27.51rem) {
+  [name="flow-links"] li:last-child {
+    filter: var(--ak-global--BackgroundContrastFilter);
+  }
+}
+
+/* The link's list item leaves the footer grid: "Powered by authentik" stays alone,
+   centred. */
+[name="flow-links"] li:has(a[href="/cdn-cgi/trace"]) {
+  display: contents;
+}
+
+/* The full link text stays the accessible name; the ribbon shows a short label. */
+[name="flow-links"] a[href="/cdn-cgi/trace"] {
+  position: fixed;
+  top: 2.95rem;
+  right: -2.3rem;
+  z-index: 1000;
+  width: 12rem;
+  padding: 0.35rem 0;
+  transform: rotate(45deg);
+  background: #14532d;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  font-size: 0;
+  line-height: 1;
+  text-align: center;
+  text-decoration: none;
+}
+
+[name="flow-links"] a[href="/cdn-cgi/trace"]::before {
+  content: "Post-quantum check";
+  content: "Post-quantum check" / "";
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+[name="flow-links"] a[href="/cdn-cgi/trace"]:hover {
+  background: #166534;
+  text-decoration: underline;
+}
+
+[name="flow-links"] a[href="/cdn-cgi/trace"]:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: -4px;
+}
+
+/* Narrow screens: a smaller corner, so it covers less of the card. */
+@media (max-width: 30rem) {
+  [name="flow-links"] a[href="/cdn-cgi/trace"] {
+    top: 2.4rem;
+    right: -2rem;
+    width: 10rem;
+    padding: 0.3rem 0;
+  }
+
+  [name="flow-links"] a[href="/cdn-cgi/trace"]::before {
+    font-size: 0.625rem;
+  }
+}

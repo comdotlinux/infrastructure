@@ -15,7 +15,9 @@ OAuth2 provider, the application, the group and binding, the demo Deployment).
   login. Google is linked to a new non-admin authentik user only; `akadmin` keeps
   password and TOTP and never signs in with Google.
 - A footer link on every flow page, "Connection check: post-quantum key exchange", to
-  `/cdn-cgi/trace` ([authentik.md](authentik.md#post-quantum)).
+  `/cdn-cgi/trace` ([authentik.md](authentik.md#post-quantum)), shown as a ribbon
+  across the top-right corner by the default brand's custom CSS
+  ([Default brand](#default-brand-the-corner-ribbon)).
 - The OIDC demo application `ghcr.io/beryju/oidc-test-client:2.7.1` in namespace
   `oidc-demo` (Service port 9009), an OAuth2 provider and application in authentik,
   open to the group `oidc-demo-users` only.
@@ -115,6 +117,8 @@ As `akadmin` in the admin interface (password and TOTP).
    | `authentik_crypto.view_certificatekeypair`                   | the signing key look-up                              |
    | `authentik_rbac.view_system_settings`                        | the footer link                                      |
    | `authentik_rbac.edit_system_settings`                        | the footer link                                      |
+   | `authentik_brands.view_brand`                                | the default brand look-up and import                 |
+   | `authentik_brands.change_brand`                              | the brand's custom CSS (the corner ribbon)           |
 
    These permissions are global and are not a least-privilege set: see
    [Trust level of the `ci-identity` token](#trust-level-of-the-ci-identity-token).
@@ -130,6 +134,12 @@ As `akadmin` in the admin interface (password and TOTP).
    `authentik_flows.view_stage` was added with `stacks/identity`: the provider's
    `authentik_stage` data source lists all stages (`/stages/all/`), which needs the
    view permission on the base model. If the role was created before, add it.
+
+   `authentik_brands.view_brand` and `change_brand` were added with the corner
+   ribbon ([Default brand](#default-brand-the-corner-ribbon)). If the role was
+   created before, add both before that plan. `change_brand` reaches every brand
+   attribute: title, logo, flows and the custom CSS of every brand. Not granted:
+   `delete_brand`.
 
    `authentik_rbac.edit_system_settings` covers every system setting of authentik
    (`authentik/admin/api/settings.py`), not only the footer links: also `base_url`,
@@ -277,6 +287,10 @@ Not yet seen either way.
   `prevent_destroy` is on, and the role has no delete permission.
 - `authentik_system_settings.this`: **imported**, see
   [System settings](#system-settings).
+- `authentik_brand.default`: **imported**, authentik's default brand
+  (`authentik-default`), with custom CSS from `stacks/identity/brand.css`; see
+  [Default brand](#default-brand-the-corner-ribbon). `prevent_destroy` is on, and the
+  role has no delete permission.
 - `authentik_provider_oauth2.oidc_demo`: client ID `oidc-demo`, confidential, client
   secret from the Secret, explicit consent flow, invalidation flow
   `default-provider-invalidation-flow`, signing key "authentik Self-signed
@@ -333,16 +347,61 @@ the "web and email addresses" limit is the admin form's) and the flow page rende
 the href unchanged, so the link stays on the authentik hostname, where Cloudflare
 answers it. No hostname in the code.
 
+### Default brand: the corner ribbon
+
+On the login page (every flow page) the footer link shows as a green ribbon across
+the top-right corner of the window, with the label "Post-quantum check". The link
+text "Connection check: post-quantum key exchange" stays its accessible name.
+"Powered by authentik" stays in the footer, alone and centred. The CSS is in
+`stacks/identity/brand.css`, set as `branding_custom_css` of the default brand.
+
+How it reaches the link (authentik 2026.11.0 source):
+
+- `authentik/core/templates/base/skeleton.html` puts the brand CSS into a `<style>`
+  in the document head, and `web/src/elements/Base.ts` adopts it into the shadow root
+  of every authentik element too.
+- `ak-brand-links` (`web/src/flow/components/ak-brand-footer.ts`) renders its list
+  in the light DOM, slotted into the footer of `ak-flow-executor`
+  (`authentik/flows/templates/if/flow.html`). So document CSS reaches the link
+  directly, and wins over authentik's own styles, which are in cascade layers.
+- The footer (`part="footer"`, `layout.css`) has a `drop-shadow` filter and
+  `overflow: hidden`. A filter makes the footer the containing block of
+  `position: fixed`. The CSS removes it with `ak-flow-executor::part(footer)` and
+  `footer[name="site-footer"]` (the copy inside the shadow root and the no-JavaScript
+  error page), and puts the same filter back on "Powered by authentik".
+
+Scope: brand CSS reaches the whole UI, admin and user interface included. Every
+selector names the flow footer (`[name="flow-links"]`, `footer[name="site-footer"]`,
+`ak-flow-executor`), which only flow pages render. authentik leaves the brand CSS
+out in safe-mode sessions (recovery links).
+
+authentik escapes `<`, `>` and `&` in brand CSS (`authentik/brands/utils.py`), so
+`brand.css` has no child combinator, no nesting and no `width > ...` media query.
+The ribbon needs `:has()` and `::part()` (current Chrome, Firefox and Safari). Under
+30rem width the ribbon is smaller; there the card fills the width, so the ribbon
+covers its top-right corner.
+
+The provider's `authentik_brand` sends the brand in one PUT. The stack reads the
+default brand with the `authentik_brand` data source and writes every attribute
+back as read, so the plan shows `branding_custom_css` as the only change.
+`attributes` is not in the data source; authentik's default and the provider's are
+both `{}`. `flow_request` and `branding_map_tiles` are not in the provider's PUT and
+keep their values.
+
 ### Expected plan
 
-11 to add, 2 to import, 2 to change, 0 to destroy:
+11 to add, 3 to import, 3 to change, 0 to destroy:
 
 - add: the source, provider, application, group, binding, Secret, Deployment,
   Service and three NetworkPolicies;
-- import and change in place: `authentik_system_settings.this` (`footer_links` only)
-  and `authentik_stage_identification.default` (`sources` only).
+- import and change in place: `authentik_system_settings.this` (`footer_links` only),
+  `authentik_stage_identification.default` (`sources` only) and
+  `authentik_brand.default` (`branding_custom_css` only).
 
-Any other changed attribute on the two imports means the live value differs from
+With the rest already applied, the pull request that adds the ribbon plans 0 to add,
+1 to import, 1 to change: `authentik_brand.default`, `branding_custom_css` only.
+
+Any other changed attribute on the imports means the live value differs from
 authentik's default: a stop. Set the attribute to the live value, or decide to change
 it. A "destroy" or "must be replaced" is a stop.
 
@@ -350,8 +409,10 @@ it. A "destroy" or "must be replaced" is a stop.
 
 1. The plan and apply comments contain no hostname, no OCID and no URL of the demo
    or of authentik (the redirect URI and issuer show as sensitive).
-2. The login page shows the footer link; it opens `/cdn-cgi/trace` with
-   `kex=X25519MLKEM768` in a post-quantum capable browser.
+2. The login page shows the ribbon "Post-quantum check" in the top-right corner and
+   "Powered by authentik" centred in the footer. The ribbon opens `/cdn-cgi/trace`
+   with `kex=X25519MLKEM768` in a post-quantum capable browser; Tab reaches it with
+   a visible outline. The admin and user interfaces show no ribbon.
 3. The login page shows a Google button. A private window with a Google account that
    is not linked: refused (Google refuses accounts that are not test users; a test
    user without a link gets no authentik user).
@@ -378,6 +439,7 @@ Everything above: the plan and apply of `bootstrap/arm-1`, `identity-secrets` an
 permission list (codenames read from authentik 2026.11.0 source, `apps.py` labels,
 model names and `authentik/admin/api/settings.py`; not yet exercised by a plan), the
 Google console steps, and every plan and apply of `stacks/identity` (only
-`tofu validate`): the import of the stage by a data-source ID, the provider's
+`tofu validate`; the ribbon CSS only in a headless Chromium mock-up of the flow
+page's footer, shadow root and filter, not on authentik itself): the import of the stage by a data-source ID, the provider's
 behaviour read from its 2026.11.0 source, API calls from GitHub runners through
 Cloudflare, and the demo pod as user 65532.

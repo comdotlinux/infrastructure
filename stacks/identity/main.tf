@@ -96,6 +96,50 @@ resource "authentik_system_settings" "this" {
   })
 }
 
+# --- Default brand: the footer link as a corner ribbon ---------------------------------
+# authentik's default brand, imported to set its custom CSS (brand.css, docs/identity.md).
+# The provider sends the brand in one PUT, so every other attribute is the live value
+# read by the data source: the plan must show branding_custom_css as the only change.
+# attributes is not in the data source: authentik's default {} is the provider's too.
+# flow_request and branding_map_tiles are not in the provider's PUT and keep their values.
+# ci-identity has no delete permission on it; prevent_destroy stops a destroy plan
+# earlier.
+
+data "authentik_brand" "default" {
+  domain = "authentik-default"
+}
+
+import {
+  to = authentik_brand.default
+  id = data.authentik_brand.default.id
+}
+
+resource "authentik_brand" "default" {
+  domain              = data.authentik_brand.default.domain
+  default             = data.authentik_brand.default.default
+  branding_custom_css = file("${path.module}/brand.css")
+
+  branding_title                   = data.authentik_brand.default.branding_title
+  branding_logo                    = data.authentik_brand.default.branding_logo
+  branding_favicon                 = data.authentik_brand.default.branding_favicon
+  branding_default_flow_background = data.authentik_brand.default.branding_default_flow_background
+  flow_authentication              = data.authentik_brand.default.flow_authentication
+  flow_invalidation                = data.authentik_brand.default.flow_invalidation
+  flow_recovery                    = data.authentik_brand.default.flow_recovery
+  flow_unenrollment                = data.authentik_brand.default.flow_unenrollment
+  flow_user_settings               = data.authentik_brand.default.flow_user_settings
+  flow_device_code                 = data.authentik_brand.default.flow_device_code
+  flow_lockdown                    = data.authentik_brand.default.flow_lockdown
+  flow_user_switch                 = data.authentik_brand.default.flow_user_switch
+  web_certificate                  = data.authentik_brand.default.web_certificate
+  client_certificates              = data.authentik_brand.default.client_certificates
+  default_application              = data.authentik_brand.default.default_application
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 # --- Google source --------------------------------------------------------------------
 # Sign-in only for authentik users who linked Google in their settings: no enrollment
 # flow, and user_matching_mode identifier matches the Google account ID of an existing
