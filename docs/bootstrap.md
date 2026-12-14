@@ -289,9 +289,9 @@ tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.
 `arm-1.vars` exports `TF_VAR_cloudflare_account_id`, `TF_VAR_cloudflare_zone_id`,
 `TF_VAR_team_name` (the Zero Trust team name), `TF_VAR_ssh_hostname`,
 `TF_VAR_kube_hostname`, `TF_VAR_auth_hostname` (authentik, in the same zone),
-`TF_VAR_owner_ssh_hostname`, `TF_VAR_owner_email` and `TF_VAR_otp_idp_id` (the
-One-time PIN identity provider's id; the owner's SSH,
-[ssh-access.md](ssh-access.md)),
+`TF_VAR_owner_ssh_hostname`, `TF_VAR_owner_email` and `TF_VAR_owner_idp_ids` (a JSON
+list of the Access identity provider ids allowed for the owner's SSH: passkeys and
+one-time PIN; [ssh-access.md](ssh-access.md)),
 `ARM1_SSH` (the owner's `user@host` for arm-1) and optionally `ARM1_CI_USER`
 (default `ubuntu`).
 

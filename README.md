@@ -101,7 +101,7 @@ flowchart LR
   port other than SSH is open on either VM. Every tunnel runs with `--post-quantum`.
 - **Owner SSH** (built, not yet used; port 22 still open): a hostname per VM on the
   existing tunnels, each behind its own Access application that lets only the
-  owner's email in (one-time PIN). The laptop uses `cloudflared access ssh` as
+  owner's email in (passkeys, one-time PIN as fallback). The laptop uses `cloudflared access ssh` as
   ProxyCommand; `just ssh-config` prints the Host blocks. Break-glass: `just
   break-glass-open` adds port 22 for the laptop's IP to the security list,
   `just break-glass-close` removes it ([docs/ssh-access.md](docs/ssh-access.md)).

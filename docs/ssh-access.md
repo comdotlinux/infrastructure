@@ -7,7 +7,7 @@ managed in `bootstrap/arm-1` and `bootstrap/micro-1`, which the pipeline never r
 ## How it works
 
 ```text
-laptop ssh --ProxyCommand cloudflared access ssh--> Cloudflare Access (email PIN, owner only)
+laptop ssh --ProxyCommand cloudflared access ssh--> Cloudflare Access (passkey or email PIN, owner only)
   --> tunnel arm-1-ci       --> cloudflared on arm-1 (systemd)  --> sshd localhost:22
   --> tunnel micro-1-digger --> cloudflared on micro-1 (Docker) --> sshd host.docker.internal:22
 ```
@@ -27,14 +27,17 @@ laptop ssh --ProxyCommand cloudflared access ssh--> Cloudflare Access (email PIN
   `172.17.0.1`), which is the host. sshd sees the login from the container's address
   on the Compose network (a `172.x` address).
 - **Access**: each application has one policy, `allow`, that includes only
-  `TF_VAR_owner_email`. Sessions last 24 hours. The owner logs in with the email
-  one-time PIN: `allowed_idps` holds only the One-time PIN provider
-  (`TF_VAR_otp_idp_id`) and `auto_redirect_to_identity` skips the choice of login
-  method, so no other identity provider of the account can sign in to these
-  applications. Each route also sets `origin_request.access.required` with the
-  application's `aud`, so cloudflared on the VM refuses a connection without a valid
-  token for that application even if the application is removed or loosened (as for
-  CI, [bootstrap.md](bootstrap.md#bootstraparm-1)).
+  `TF_VAR_owner_email`. Sessions last 24 hours. The owner logs in with a
+  passkey, with the email one-time PIN as fallback: `allowed_idps` holds the ids in
+  `TF_VAR_owner_idp_ids` (passkeys first, one-time PIN second), so no other identity
+  provider of the account can sign in to these applications. With two ids Cloudflare
+  shows a chooser page; `auto_redirect_to_identity` is only set when the list has
+  exactly one id (the provider requires that). Never add a third-party IdP (Google,
+  Apple, OIDC): the `email` include trusts the email address the IdP asserts, so the
+  IdP's account security becomes the lock on SSH. Each route also sets
+  `origin_request.access.required` with the application's `aud`, so cloudflared on
+  the VM refuses a connection without a valid token for that application even if the
+  application is removed or loosened (as for CI, [bootstrap.md](bootstrap.md#bootstraparm-1)).
 - **SSH itself is unchanged**: the smartcard key in ssh-agent, the same users, the
   same `authorized_keys`. Cloudflare's short-lived SSH certificates are not used. On
   arm-1 the login arrives from `127.0.0.1` as `ubuntu`; `AllowUsers ubuntu` already
@@ -57,23 +60,32 @@ not re-checked for this change.
 In order. Steps 1 to 4 change nothing on the VMs' SSH; until step 7 nothing depends on
 the tunnel.
 
-1. **One-time PIN login.** Zero Trust > Integrations > Identity providers: if
-   "One-time PIN" is not listed, select "Add new identity provider" > "One-time
-   PIN". Cloudflare: "OTP is no longer added automatically". No API token change is
-   needed for this.
-   Then note its id, for `TF_VAR_otp_idp_id`. With the API: a token with Account,
-   Access: Organizations, Identity Providers, and Groups, Read (a separate, short-lived
-   token is enough; the bootstrap token does not need it), then
-   `curl -fsS -H "Authorization: Bearer $token" https://api.cloudflare.com/client/v4/accounts/<account id>/access/identity_providers | jq -r '.result[] | select(.type == "onetimepin") | .id'`.
-   In the dashboard the provider's edit page may show the id in its URL; not checked.
-2. **Variables** (outside the repository):
-   - `arm-1.vars`: `export TF_VAR_owner_ssh_hostname=<ssh hostname for arm-1>`,
-     `export TF_VAR_owner_email=<owner email>` and
-     `export TF_VAR_otp_idp_id=<One-time PIN provider id>`.
+1. **Passkeys and one-time PIN login.** Zero Trust > Integrations > Identity
+   providers: if "One-time PIN" or "Passkeys" is not listed, select "Add new identity
+   provider" and add it. Cloudflare: "OTP is no longer added automatically". No API
+   token change is needed for this. Then list the ids:
+
+   ```sh
+   cf zero-trust identity-providers list 2>/dev/null | sed -n '/^\[/,$p' | jq -r '.[] | select(.type=="onetimepin" or .type=="passkeys") | "\(.type) \(.id)"'
+   ```
+
+   Without that CLI, use an API token with Account, Access: Organizations, Identity
+   Providers, and Groups, Read (a separate, short-lived token is enough; the
+   bootstrap token does not need it) and
+   `curl -fsS -H "Authorization: Bearer $token" https://api.cloudflare.com/client/v4/accounts/<account id>/access/identity_providers`.
+2. **Variables** (outside the repository). Both `.vars` files get the same line,
+   passkeys first, one-time PIN second:
+
+   ```sh
+   export TF_VAR_owner_idp_ids='["<passkeys id>","<onetimepin id>"]'
+   ```
+
+   - `arm-1.vars`: `export TF_VAR_owner_ssh_hostname=<ssh hostname for arm-1>` and
+     `export TF_VAR_owner_email=<owner email>`.
    - `micro-1.vars`: `export TF_VAR_ssh_hostname=<ssh hostname for micro-1>`,
-     `export TF_VAR_owner_email=<owner email>`,
-     `export TF_VAR_otp_idp_id=<One-time PIN provider id>` and
+     `export TF_VAR_owner_email=<owner email>` and
      `export TF_VAR_team_name=<Zero Trust team name>` (the same as in `arm-1.vars`).
+
    Both hostnames in the zone of `TF_VAR_cloudflare_zone_id`.
 3. **Cloudflare API token** (`cloudflare-token`): `bootstrap/micro-1` now also needs
    Account, Access: Apps and Policies, Edit. Both directories read the same token
@@ -97,7 +109,7 @@ the tunnel.
    check `cloudflared --version`.
 7. **ssh config**: `just ssh-config` prints two Host blocks, `arm-1-access` and
    `micro-1-access`, from the vars files. Copy them into `~/.ssh/config` by hand.
-8. **Test** (the first run opens the browser for the PIN; the first connection asks
+8. **Test** (the first run opens the browser for the passkey or PIN; the first connection asks
    to trust a host key under the new name: compare it with the VM's
    `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`, which you can still run
    over the public port 22):
