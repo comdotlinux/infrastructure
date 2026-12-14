@@ -1,0 +1,346 @@
+# Step 6 in authentik and the cluster: Google sign-in for linked users, the footer
+# link to Cloudflare's connection check, and the OIDC demo application with its
+# Deployment in namespace oidc-demo. Details: docs/identity.md.
+#
+# No secret and no identifier here or in variables: the authentik URL, the API token,
+# the Google client and the demo's client secret and hostname come from Secrets that
+# bootstrap/arm-1/vm-env.sh makes on the laptop. Values read from Secrets stay
+# sensitive in the plan. Namespace oidc-demo is made by that script too, never here.
+
+provider "kubernetes" {}
+
+# authentik through its public hostname (Cloudflare, then the authentik tunnel), with
+# the token of the service account ci-identity (role identity-iac, docs/identity.md).
+provider "authentik" {
+  url   = trimsuffix(data.kubernetes_secret_v1.authentik_env.data["AUTHENTIK_WEB__BASE_URL"], "/")
+  token = data.kubernetes_secret_v1.ci_token.data["token"]
+}
+
+data "kubernetes_secret_v1" "authentik_env" {
+  metadata {
+    name      = "authentik-env"
+    namespace = "authentik"
+  }
+}
+
+data "kubernetes_secret_v1" "ci_token" {
+  metadata {
+    name      = "authentik-ci-token"
+    namespace = "authentik"
+  }
+}
+
+data "kubernetes_secret_v1" "google" {
+  metadata {
+    name      = "authentik-google"
+    namespace = "authentik"
+  }
+}
+
+# OIDC_CLIENT_SECRET and OIDC_ROOT_URL (https:// and the demo hostname).
+data "kubernetes_secret_v1" "oidc_demo" {
+  metadata {
+    name      = "oidc-demo"
+    namespace = local.demo_namespace
+  }
+}
+
+locals {
+  demo_namespace = "oidc-demo"
+  demo_name      = "oidc-demo"
+  demo_port      = 9009
+  base_url       = trimsuffix(data.kubernetes_secret_v1.authentik_env.data["AUTHENTIK_WEB__BASE_URL"], "/")
+
+  # Upstream 2.7.1 (2026-09-07), multi-arch index: linux/amd64, arm64, arm/v6, arm/v7.
+  demo_image = "ghcr.io/beryju/oidc-test-client:2.7.1@sha256:285e474974a92809ff12fd9e41b621a3bd4470bf4a275ef8c9b4503670d7ac43"
+}
+
+# --- System settings: footer link --------------------------------------------------
+# The provider sends every setting in one PUT, with its own defaults for the ones not
+# set here. So all of them are set to authentik 2026.11.0's defaults
+# (authentik/admin/models.py, authentik/*/apps.py flags), and the settings are
+# imported: the plan compares with the live values and must show footer_links as the
+# only change. base_url is not set: the provider sends back the value it read.
+# impersonation_require_reason is not part of the PUT and keeps its value.
+
+import {
+  to = authentik_system_settings.this
+  id = "system_settings"
+}
+
+resource "authentik_system_settings" "this" {
+  # Relative: Cloudflare answers /cdn-cgi/trace on the authentik hostname itself, and
+  # its kex= line shows whether the browser's key exchange is post-quantum.
+  footer_links = [{ name = "Connection check: post-quantum key exchange", href = "/cdn-cgi/trace" }]
+
+  avatars                      = "gravatar,initials"
+  default_user_change_name     = true
+  default_user_change_email    = false
+  default_user_change_username = false
+  event_retention              = "days=365"
+  gdpr_compliance              = true
+  impersonation                = true
+  # The provider's default is minutes=30; authentik's is days=1.
+  default_token_duration       = "days=1"
+  default_token_length         = 60
+  reputation_lower_limit       = -5
+  reputation_upper_limit       = 5
+  pagination_default_page_size = 20
+  pagination_max_page_size     = 100
+  # The provider's default sets core_default_app_access to false; authentik's is true.
+  flags = jsonencode({
+    core_default_app_access                = true
+    flows_continuous_login                 = false
+    rbac_custom_permissions                = false
+    enterprise_audit_include_expanded_diff = false
+  })
+}
+
+# --- Google source --------------------------------------------------------------------
+# Sign-in only for authentik users who linked Google in their settings: no enrollment
+# flow, and user_matching_mode identifier matches the Google account ID of an existing
+# link only. Any other Google account gets no user. No authentik MFA after Google:
+# Google's 2-Step Verification is trusted (docs/identity.md).
+
+data "authentik_flow" "source_authentication" {
+  slug = "default-source-authentication"
+}
+
+resource "authentik_source_oauth" "google" {
+  name                = "Google"
+  slug                = "google"
+  provider_type       = "google"
+  consumer_key        = data.kubernetes_secret_v1.google.data["client_id"]
+  consumer_secret     = data.kubernetes_secret_v1.google.data["client_secret"]
+  authentication_flow = data.authentik_flow.source_authentication.id
+  user_matching_mode  = "identifier"
+}
+
+# --- Login page: the Google button ----------------------------------------------------
+# authentik's default identification stage, imported to add the Google source. Every
+# other attribute is its live value (blueprint "Default - Authentication flow" sets
+# user_fields only; the rest are model defaults), so the plan must show sources as the
+# only change. The blueprint sets user_fields alone, so a re-apply keeps sources.
+# ci-identity has no delete permission on it; prevent_destroy stops a destroy plan
+# earlier.
+
+data "authentik_stage" "identification" {
+  name = "default-authentication-identification"
+}
+
+import {
+  to = authentik_stage_identification.default
+  id = data.authentik_stage.identification.id
+}
+
+resource "authentik_stage_identification" "default" {
+  name                      = "default-authentication-identification"
+  user_fields               = ["email", "username"]
+  sources                   = [authentik_source_oauth.google.uuid]
+  case_insensitive_matching = true
+  show_matched_user         = true
+  pretend_user_exists       = true
+  show_source_labels        = false
+  enable_remember_me        = false
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# --- OIDC demo: provider, application, group --------------------------------------------
+
+data "authentik_flow" "explicit_consent" {
+  slug = "default-provider-authorization-explicit-consent"
+}
+
+data "authentik_flow" "invalidation" {
+  slug = "default-provider-invalidation-flow"
+}
+
+# Only the ID: the role has no permission to read certificate or key data.
+data "authentik_certificate_key_pair" "signing" {
+  name              = "authentik Self-signed Certificate"
+  fetch_certificate = false
+  fetch_key         = false
+}
+
+data "authentik_property_mapping_provider_scope" "oidc" {
+  managed_list = [
+    "goauthentik.io/providers/oauth2/scope-openid",
+    "goauthentik.io/providers/oauth2/scope-email",
+    "goauthentik.io/providers/oauth2/scope-profile",
+  ]
+}
+
+resource "authentik_provider_oauth2" "oidc_demo" {
+  name               = local.demo_name
+  client_id          = local.demo_name
+  client_type        = "confidential"
+  client_secret      = data.kubernetes_secret_v1.oidc_demo.data["OIDC_CLIENT_SECRET"]
+  authorization_flow = data.authentik_flow.explicit_consent.id
+  invalidation_flow  = data.authentik_flow.invalidation.id
+  signing_key        = data.authentik_certificate_key_pair.signing.id
+  property_mappings  = data.authentik_property_mapping_provider_scope.oidc.ids
+  # The test client's callback (pkg/client.go: OIDC_ROOT_URL + /auth/callback).
+  allowed_redirect_uris = [{
+    matching_mode = "strict"
+    url           = "${data.kubernetes_secret_v1.oidc_demo.data["OIDC_ROOT_URL"]}/auth/callback"
+  }]
+}
+
+resource "authentik_application" "oidc_demo" {
+  name              = "OIDC demo"
+  slug              = local.demo_name
+  protocol_provider = authentik_provider_oauth2.oidc_demo.id
+}
+
+# Members are added by the owner in the admin interface; users stays unset, so the
+# provider keeps whatever membership it reads.
+resource "authentik_group" "oidc_demo_users" {
+  name = "oidc-demo-users"
+}
+
+# With a binding, only members of the group may use the application.
+resource "authentik_policy_binding" "oidc_demo_users" {
+  target = authentik_application.oidc_demo.uuid
+  group  = authentik_group.oidc_demo_users.id
+  order  = 0
+}
+
+# --- OIDC demo: workload ----------------------------------------------------------------
+# ghcr.io/beryju/oidc-test-client: authorization code flow, then shows the ID token
+# claims, userinfo and introspection. It shows tokens in the page: a single-user demo.
+
+# The issuer URL holds the authentik hostname, so it goes into a Secret and not into
+# the Deployment manifest, which the plan would show.
+resource "kubernetes_secret_v1" "oidc_demo_provider" {
+  metadata {
+    name      = "oidc-demo-provider"
+    namespace = local.demo_namespace
+  }
+  # go-oidc compares this with the discovery document's issuer: trailing slash.
+  data = {
+    OIDC_PROVIDER = "${local.base_url}/application/o/${authentik_application.oidc_demo.slug}/"
+  }
+}
+
+resource "kubernetes_manifest" "oidc_demo_deployment" {
+  manifest = {
+    apiVersion = "apps/v1"
+    kind       = "Deployment"
+    metadata   = { name = local.demo_name, namespace = local.demo_namespace }
+    spec = {
+      replicas = 1
+      selector = { matchLabels = { "app.kubernetes.io/name" = local.demo_name } }
+      template = {
+        metadata = { labels = { "app.kubernetes.io/name" = local.demo_name } }
+        spec = {
+          automountServiceAccountToken = false
+          # The image sets no user (root); it needs none: one static binary, no writes.
+          securityContext = {
+            runAsNonRoot   = true
+            runAsUser      = 65532
+            runAsGroup     = 65532
+            seccompProfile = { type = "RuntimeDefault" }
+          }
+          containers = [{
+            name  = local.demo_name
+            image = local.demo_image
+            ports = [{ containerPort = local.demo_port, protocol = "TCP" }]
+            env = [
+              { name = "OIDC_CLIENT_ID", value = local.demo_name },
+              { name = "OIDC_CLIENT_SECRET", valueFrom = { secretKeyRef = { name = "oidc-demo", key = "OIDC_CLIENT_SECRET" } } },
+              { name = "OIDC_ROOT_URL", valueFrom = { secretKeyRef = { name = "oidc-demo", key = "OIDC_ROOT_URL" } } },
+              { name = "OIDC_PROVIDER", valueFrom = { secretKeyRef = { name = kubernetes_secret_v1.oidc_demo_provider.metadata[0].name, key = "OIDC_PROVIDER" } } },
+              # No offline_access: the provider has no such scope mapping, so no
+              # refresh token and no refresh check.
+              { name = "OIDC_SCOPES", value = "openid,profile,email" },
+              { name = "OIDC_DO_REFRESH", value = "false" },
+            ]
+            resources = {
+              requests = { cpu = "10m", memory = "16Mi" }
+              limits   = { memory = "64Mi" }
+            }
+            securityContext = {
+              allowPrivilegeEscalation = false
+              readOnlyRootFilesystem   = true
+              capabilities             = { drop = ["ALL"] }
+            }
+          }]
+        }
+      }
+    }
+  }
+}
+
+# The tunnel route of bootstrap/arm-1 points at oidc-demo.oidc-demo.svc:9009.
+resource "kubernetes_manifest" "oidc_demo_service" {
+  manifest = {
+    apiVersion = "v1"
+    kind       = "Service"
+    metadata   = { name = local.demo_name, namespace = local.demo_namespace }
+    spec = {
+      type     = "ClusterIP"
+      selector = { "app.kubernetes.io/name" = local.demo_name }
+      ports    = [{ name = "http", port = local.demo_port, targetPort = local.demo_port, protocol = "TCP" }]
+    }
+  }
+}
+
+# --- Network policies ---------------------------------------------------------------
+# As in stacks/authentik: no ingress except port 9009 from the cloudflared pods of
+# namespace authentik (their egress is not restricted); egress DNS and anywhere except
+# link-local (the issuer and token endpoints are on authentik's public hostname).
+
+resource "kubernetes_manifest" "oidc_demo_deny_ingress" {
+  manifest = {
+    apiVersion = "networking.k8s.io/v1"
+    kind       = "NetworkPolicy"
+    metadata   = { name = "default-deny-ingress", namespace = local.demo_namespace }
+    spec       = { podSelector = {}, policyTypes = ["Ingress"] }
+  }
+}
+
+resource "kubernetes_manifest" "oidc_demo_from_cloudflared" {
+  manifest = {
+    apiVersion = "networking.k8s.io/v1"
+    kind       = "NetworkPolicy"
+    metadata   = { name = "oidc-demo-from-cloudflared", namespace = local.demo_namespace }
+    spec = {
+      podSelector = { matchLabels = { "app.kubernetes.io/name" = local.demo_name } }
+      policyTypes = ["Ingress"]
+      ingress = [{
+        from = [{
+          namespaceSelector = { matchLabels = { "kubernetes.io/metadata.name" = "authentik" } }
+          podSelector       = { matchLabels = { "app.kubernetes.io/name" = "cloudflared" } }
+        }]
+        ports = [{ port = local.demo_port, protocol = "TCP" }]
+      }]
+    }
+  }
+}
+
+resource "kubernetes_manifest" "oidc_demo_egress" {
+  manifest = {
+    apiVersion = "networking.k8s.io/v1"
+    kind       = "NetworkPolicy"
+    metadata   = { name = "oidc-demo-egress", namespace = local.demo_namespace }
+    spec = {
+      podSelector = { matchLabels = { "app.kubernetes.io/name" = local.demo_name } }
+      policyTypes = ["Egress"]
+      egress = [
+        {
+          to = [{
+            namespaceSelector = { matchLabels = { "kubernetes.io/metadata.name" = "kube-system" } }
+            podSelector       = { matchLabels = { "k8s-app" = "kube-dns" } }
+          }]
+          ports = [{ port = 53, protocol = "UDP" }, { port = 53, protocol = "TCP" }]
+        },
+        {
+          to = [{ ipBlock = { cidr = "0.0.0.0/0", except = ["169.254.0.0/16"] } }]
+        },
+      ]
+    }
+  }
+}

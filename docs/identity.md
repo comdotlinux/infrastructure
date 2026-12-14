@@ -2,9 +2,9 @@
 
 Milestone 2, step 6. **Status: in progress, nothing of it has run.** Built here and
 tested with stubs only: the laptop part (the demo hostname in `bootstrap/arm-1` and
-`vm-env.sh identity-secrets`). Planned for a later pull request: `stacks/identity`
-(the Google source, the footer link, the OAuth2 provider, the application, the group
-and binding, the demo Deployment).
+`vm-env.sh identity-secrets`). Built, passes `tofu validate`, not yet planned or
+applied: [`stacks/identity`](#stacksidentity) (the Google source, the footer link, the
+OAuth2 provider, the application, the group and binding, the demo Deployment).
 
 ## What step 6 builds
 
@@ -48,8 +48,10 @@ and binding, the demo Deployment).
    ingress rule before the 404). Any other change, any "destroy" or "must be
    replaced" is a stop. Until `stacks/identity` runs, the demo hostname answers with a
    Cloudflare 502: nothing listens behind the route yet.
-4. Later pull request: `stacks/identity` through Digger. Then the owner adds the
-   non-admin user to `oidc-demo-users` and links Google in that user's settings.
+4. Pull request of `stacks/identity` through Digger
+   ([expected plan](#expected-plan)). Then the owner creates the non-admin user in
+   the admin interface, adds it to `oidc-demo-users`, signs in as that user and links
+   Google under **Settings**, **Connected services**.
 
 ## Google Cloud console
 
@@ -107,6 +109,7 @@ As `akadmin` in the admin interface (password and TOTP).
    | `authentik_policies.delete_policybinding`                    | the group's binding to the application               |
    | `authentik_policies.view_policybinding`                      | the group's binding to the application               |
    | `authentik_flows.view_flow`                                  | flow look-ups by slug (authorization, invalidation)  |
+   | `authentik_flows.view_stage`                                 | the stage look-up by name for the import             |
    | `authentik_stages_identification.view_identificationstage`   | the imported `default-authentication-identification` |
    | `authentik_stages_identification.change_identificationstage` | adding the Google source to it                       |
    | `authentik_crypto.view_certificatekeypair`                   | the signing key look-up                              |
@@ -124,12 +127,15 @@ As `akadmin` in the admin interface (password and TOTP).
    permission, and "Can access admin interface". A missing permission shows as HTTP
    403 in the plan; add that one permission, never superuser.
 
+   `authentik_flows.view_stage` was added with `stacks/identity`: the provider's
+   `authentik_stage` data source lists all stages (`/stages/all/`), which needs the
+   view permission on the base model. If the role was created before, add it.
+
    `authentik_rbac.edit_system_settings` covers every system setting of authentik
    (`authentik/admin/api/settings.py`), not only the footer links: also `base_url`,
-   `flags` and impersonation, and the default token duration. PR B must check whether
-   the provider's system-settings resource sends a full PUT that would reset the
-   settings it does not manage; if it does, it must manage them all or use another
-   route for the footer link.
+   `flags` and impersonation, and the default token duration. The provider's
+   `authentik_system_settings` sends them all in one PUT; see
+   [System settings](#system-settings) for how `stacks/identity` keeps them.
 3. **Directory**, **Users**, **Create Service account**: username `ci-identity`,
    **Create group** off. authentik shows a generated app password once: it is not
    needed; delete it afterwards under **Directory**, **Tokens and App passwords**
@@ -167,15 +173,15 @@ Once `stacks/identity` has created its objects, replace the global `add_*`, `cha
 and `delete_*` permissions of `identity-iac` with object permissions on exactly the
 created objects: the `google` source, the `oidc-demo` provider and application, the
 group `oidc-demo-users`, the policy binding, and the default identification stage.
-Keep only the global `view_*` permissions that the plan needs. Planned as a
-follow-up in PR B. Not yet done.
+Keep only the global `view_*` permissions that the plan needs. A follow-up after the
+first apply of `stacks/identity`. Not yet done.
 
 ## Demo namespace
 
 Namespace `oidc-demo` enforces Pod Security `restricted` (see [Secrets](#secrets)).
-The demo Deployment of PR B must run as non-root, set the seccomp profile
-`RuntimeDefault`, drop `ALL` capabilities and forbid privilege escalation, or the pods
-are refused. `stacks/identity` must not declare the namespace: `identity-secrets` on
+The demo Deployment runs as non-root, sets the seccomp profile `RuntimeDefault`,
+drops `ALL` capabilities and forbids privilege escalation, or the pods would be
+refused. `stacks/identity` must not declare the namespace: `identity-secrets` on
 the laptop creates it. If the stack has to own it, it must import it first.
 
 ## Secrets
@@ -226,10 +232,142 @@ not an error.
   version, delete the Secret `oidc-demo/oidc-demo` on arm-1, run
   `identity-secrets` again, apply `stacks/identity`, restart the demo Deployment.
 
+## stacks/identity
+
+Pipeline project `identity` (`depends_on: [authentik]`). Providers: `goauthentik/authentik`
+2026.11.0 and `hashicorp/kubernetes` 3.6.0; backend, state and plan encryption as in
+the other stacks. The Digger job opens the k3s API with `scripts/arm1-kube.sh`, as
+for `stacks/authentik`. No variables besides the state passphrase and no outputs.
+
+### Where the values come from
+
+| Value                                    | Read from                                                |
+| ---------------------------------------- | -------------------------------------------------------- |
+| authentik URL (provider `url`)           | `authentik/authentik-env`, key `AUTHENTIK_WEB__BASE_URL` |
+| API token (provider `token`)             | `authentik/authentik-ci-token`, key `token`              |
+| Google client ID and secret              | `authentik/authentik-google`                             |
+| Demo client secret, demo URL             | `oidc-demo/oidc-demo`                                    |
+| Issuer URL of the demo (`OIDC_PROVIDER`) | Secret `oidc-demo/oidc-demo-provider`, made by the stack |
+
+All are `kubernetes_secret_v1` data sources, whose `data` is sensitive, so every
+value derived from them (the redirect URI, the issuer URL) shows as
+`(sensitive value)` in the plan. The issuer URL holds the authentik hostname; it goes
+into a Secret that the stack makes, not into the Deployment manifest.
+
+The provider reaches authentik on its public hostname, through Cloudflare and the
+`authentik` tunnel, from the GitHub runner. Nothing in this repository puts Access, a
+WAF rule or a rate limit in front of that hostname (`bootstrap/arm-1/authentik.tf`
+has none). Zone settings made in the Cloudflare dashboard are not in code: if Bot
+Fight Mode or a high security level is on, Cloudflare may answer API calls from
+runner addresses with a challenge, and the plan fails with an HTTP 403 that is not
+authentik's. Then turn that off for the hostname, or add a skip rule for `/api/v3/`.
+Not yet seen either way.
+
+### What it creates
+
+- `authentik_source_oauth.google`: slug `google`, type `google`, no enrollment flow,
+  `user_matching_mode = "identifier"`, authentication flow
+  `default-source-authentication`. An unknown Google account gets no user.
+- `authentik_stage_identification.default`: **imported**, authentik's
+  `default-authentication-identification`, with the Google source added to
+  `sources`. Every other attribute is written as the live value (the blueprint sets
+  `user_fields` only; the rest are model defaults of 2026.11.0). The blueprint
+  "Default - Authentication flow" sets `user_fields` alone, so a blueprint re-apply
+  keeps `sources`; check the login page after an authentik upgrade.
+  `prevent_destroy` is on, and the role has no delete permission.
+- `authentik_system_settings.this`: **imported**, see
+  [System settings](#system-settings).
+- `authentik_provider_oauth2.oidc_demo`: client ID `oidc-demo`, confidential, client
+  secret from the Secret, explicit consent flow, invalidation flow
+  `default-provider-invalidation-flow`, signing key "authentik Self-signed
+  Certificate" (looked up with `fetch_key = false` and `fetch_certificate = false`),
+  scope mappings `openid`, `email`, `profile`, one strict redirect URI:
+  `OIDC_ROOT_URL` + `/auth/callback` (the callback path of the test client,
+  `pkg/client.go`).
+- `authentik_application.oidc_demo` (slug `oidc-demo`), `authentik_group.oidc_demo_users`
+  (`oidc-demo-users`) and `authentik_policy_binding.oidc_demo_users`: with a binding,
+  only members of the group may use the application. Members are added in the admin
+  interface; the stack does not set `users`, so it keeps the membership it reads.
+- In namespace `oidc-demo`: Secret `oidc-demo-provider`, Deployment and ClusterIP
+  Service `oidc-demo` (port 9009), and three NetworkPolicies:
+  `default-deny-ingress`; `oidc-demo-from-cloudflared` (TCP 9009 only from pods
+  `app.kubernetes.io/name=cloudflared` in namespace `authentik`); `oidc-demo-egress`
+  (DNS to kube-dns, anything else except `169.254.0.0/16`, as `authentik-egress`:
+  the issuer and token endpoints are on authentik's public hostname). The cloudflared
+  pods have no egress policy (`authentik-egress` selects
+  `app.kubernetes.io/name=authentik` only), so they reach port 9009.
+
+### Demo workload
+
+`ghcr.io/beryju/oidc-test-client:2.7.1`, pinned by its multi-arch index digest
+(`sha256:285e4749...d7ac43`; linux/amd64, arm64, arm/v6, arm/v7). The image sets no
+user, so it would run as root; its only file is a static binary (mode 755) and it
+writes nothing (sessions are cookies). The pod runs as 65532:65532 with
+`runAsNonRoot`, read-only root filesystem, no capabilities, no privilege escalation,
+seccomp `RuntimeDefault` and no service account token; requests 10m CPU and 16 Mi,
+limit 64 Mi. Environment: `OIDC_CLIENT_ID=oidc-demo`, `OIDC_CLIENT_SECRET` and
+`OIDC_ROOT_URL` from Secret `oidc-demo`, `OIDC_PROVIDER` (issuer
+`<authentik URL>/application/o/oidc-demo/`, with the trailing slash go-oidc compares)
+from `oidc-demo-provider`, `OIDC_SCOPES=openid,profile,email` and
+`OIDC_DO_REFRESH=false` (no `offline_access` mapping, so no refresh token). The
+client fetches the issuer's discovery document at start and exits if it cannot; the
+pod restarts until authentik answers.
+
+The test client shows the ID token claims, userinfo and the token introspection in
+the page after login, and it logs requests. It is a single-user demo for the owner:
+do not add other users to `oidc-demo-users`.
+
+### System settings
+
+The provider's `authentik_system_settings` sends every setting in one PUT, and its
+defaults differ from authentik's in two places: `default_token_duration`
+(`minutes=30` against `days=1`) and the flag `core_default_app_access` (`false`
+against `true`). So the stack sets every setting to authentik 2026.11.0's default
+and imports the settings object: the plan compares with the live values. `base_url`
+is not set; the provider sends back the value it read. `impersonation_require_reason`
+is not part of the provider's PUT and keeps its value.
+
+The footer link is "Connection check: post-quantum key exchange" with the relative
+href `/cdn-cgi/trace`: the API stores the list as given (`JSONField`, no URL check;
+the "web and email addresses" limit is the admin form's) and the flow page renders
+the href unchanged, so the link stays on the authentik hostname, where Cloudflare
+answers it. No hostname in the code.
+
+### Expected plan
+
+11 to add, 2 to import, 2 to change, 0 to destroy:
+
+- add: the source, provider, application, group, binding, Secret, Deployment,
+  Service and three NetworkPolicies;
+- import and change in place: `authentik_system_settings.this` (`footer_links` only)
+  and `authentik_stage_identification.default` (`sources` only).
+
+Any other changed attribute on the two imports means the live value differs from
+authentik's default: a stop. Set the attribute to the live value, or decide to change
+it. A "destroy" or "must be replaced" is a stop.
+
+### Verification after apply
+
+1. The plan and apply comments contain no hostname, no OCID and no URL of the demo
+   or of authentik (the redirect URI and issuer show as sensitive).
+2. The login page shows the footer link; it opens `/cdn-cgi/trace` with
+   `kex=X25519MLKEM768` in a post-quantum capable browser.
+3. The login page shows a Google button. A private window with a Google account that
+   is not linked: refused (Google refuses accounts that are not test users; a test
+   user without a link gets no authentik user).
+4. After the owner linked Google for the non-admin user: Google login signs in as that
+   user, without an authentik MFA prompt.
+5. The demo hostname without a session redirects to authentik. A user outside
+   `oidc-demo-users` is denied. A member sees the consent page once, then the claims.
+6. From a pod in another namespace, `oidc-demo.oidc-demo.svc:9009` does not answer.
+
 ## Not yet tested
 
 Everything above: the plan and apply of `bootstrap/arm-1`, `identity-secrets` and
 `check` against arm-1 and the Vault (only the stubs of `vm-env.test.sh`), the
 permission list (codenames read from authentik 2026.11.0 source, `apps.py` labels,
-model names and `authentik/admin/api/settings.py`; not yet exercised by a plan), and
-the Google console steps.
+model names and `authentik/admin/api/settings.py`; not yet exercised by a plan), the
+Google console steps, and every plan and apply of `stacks/identity` (only
+`tofu validate`): the import of the stage by a data-source ID, the provider's
+behaviour read from its 2026.11.0 source, API calls from GitHub runners through
+Cloudflare, and the demo pod as user 65532.

@@ -152,7 +152,8 @@ jobs:
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_REGION: ${{ secrets.OCI_REGION }}
 
-      # stacks/k3s, stacks/platform and stacks/authentik reach arm-1 through the arm-1-ci tunnel:
+      # stacks/k3s, stacks/platform, stacks/authentik and stacks/identity reach arm-1
+      # through the arm-1-ci tunnel:
       # cloudflared, pinned by SHA-256, and scripts/arm1-ssh.sh from the default branch,
       # on PATH.
       - name: cloudflared and arm1-ssh.sh for arm-1
@@ -168,12 +169,13 @@ jobs:
           install -m 755 .trusted/scripts/arm1-ssh.sh "$bin/arm1-ssh.sh"
           echo "$bin" >>"$GITHUB_PATH"
 
-      # Only for stacks/platform and stacks/authentik: the Kubernetes API on
-      # 127.0.0.1:6443 through the tunnel, and KUBE_CONFIG_PATH for the helm and
+      # Only for stacks/platform, stacks/authentik and stacks/identity: the Kubernetes
+      # API on 127.0.0.1:6443 through the tunnel, and KUBE_CONFIG_PATH for the helm and
       # kubernetes providers (scripts/arm1-kube.sh from the default branch). The
-      # kubeconfig stays in a file under $RUNNER_TEMP.
-      - name: Kubernetes API for stacks/platform and stacks/authentik
-        if: steps.project.outputs.dir == 'stacks/platform' || steps.project.outputs.dir == 'stacks/authentik'
+      # kubeconfig stays in a file under $RUNNER_TEMP. stacks/identity reads the
+      # authentik URL and API token from Secrets through it.
+      - name: Kubernetes API for stacks/platform, stacks/authentik and stacks/identity
+        if: steps.project.outputs.dir == 'stacks/platform' || steps.project.outputs.dir == 'stacks/authentik' || steps.project.outputs.dir == 'stacks/identity'
         run: |
           if [[ ! -f .trusted/scripts/arm1-kube.sh ]]; then
             echo "::error::scripts/arm1-kube.sh is not on the default branch"
@@ -220,8 +222,9 @@ jobs:
           TF_VAR_budget_alert_email: ${{ secrets.BUDGET_ALERT_EMAIL }}
           # stacks/k3s only: TF_VAR_kube_hostname (sensitive) and what arm1-ssh.sh
           # reads. Empty for every other project, so the SSH key and the Access
-          # service token never reach the stacks/oci job. stacks/platform and
-          # stacks/authentik get them in the Kubernetes API step above only.
+          # service token never reach the stacks/oci job. stacks/platform,
+          # stacks/authentik and stacks/identity get them in the Kubernetes API step
+          # above only.
           TF_VAR_kube_hostname: ${{ steps.project.outputs.dir == 'stacks/k3s' && secrets.ARM1_KUBE_HOSTNAME || '' }}
           ARM1_SSH_HOSTNAME: ${{ steps.project.outputs.dir == 'stacks/k3s' && secrets.ARM1_SSH_HOSTNAME || '' }}
           ARM1_SSH_USER: ${{ steps.project.outputs.dir == 'stacks/k3s' && secrets.ARM1_SSH_USER || '' }}

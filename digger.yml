@@ -33,3 +33,12 @@ projects:
     opentofu: true
     apply_requirements: [mergeable, undiverged]
     depends_on: [platform]
+
+  # Google sign-in, the footer link and the OIDC demo application in authentik, the
+  # demo's Deployment in namespace oidc-demo (docs/identity.md). Talks to authentik's
+  # API with the token in Secret authentik/authentik-ci-token.
+  - name: identity
+    dir: stacks/identity
+    opentofu: true
+    apply_requirements: [mergeable, undiverged]
+    depends_on: [authentik]
