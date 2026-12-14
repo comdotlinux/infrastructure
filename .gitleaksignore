@@ -1,2 +1,4 @@
 # False positive: docs/bootstrap.md described the CI authorized_keys line ("ssh-ed25519 <key> ...")
 23ee25be9bd102160405c88a3d46400c11544ce1:docs/bootstrap.md:generic-api-key:187
+# False positive: the fake .p8 fixture of vm-env.test.sh was on one line in 6bcabf0 (fixed since)
+6bcabf0155cabfcc764216ee8c4c271b511e62dd:bootstrap/arm-1/vm-env.test.sh:private-key:769

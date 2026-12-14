@@ -655,7 +655,10 @@ printf '%s\n' "$vars" >"$tmp/conf/arm-1.vars"
 ghid=Ov23lifakeclientid0001 ghsecret=fake-github-client-secret-0123456789
 apple_id=org.example.auth team_id=ABCDE12345 key_id=FGHIJ67890
 p8_body=MIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgfakefakefakefake
-printf -- '-----BEGIN PRIVATE KEY-----\n%s\n-----END PRIVATE KEY-----\n' "$p8_body" >"$tmp/AuthKey.p8"
+# Separate lines, so the secret scan sees no key block in this file.
+pem_begin='-----BEGIN PRIVATE KEY-----'
+pem_end='-----END PRIVATE KEY-----'
+printf -- '%s\n%s\n%s\n' "$pem_begin" "$p8_body" "$pem_end" >"$tmp/AuthKey.p8"
 p8=$(<"$tmp/AuthKey.p8")
 printf -- 'not a key\n' >"$tmp/not-a-key.p8"
 sources_in() { # file ghid ghsecret apple_id team_id key_id p8-path: the six answers
@@ -766,12 +769,12 @@ bad_source "missing .p8 file" "authentik-apple-private-key: cannot read the file
 # The .p8 path prompt: pasted key text is refused (and drained), CRLF is stripped, "~", quotes
 # and spaces are accepted, a file over 4096 bytes is refused.
 bad_source "pasted PEM text at the path prompt" "type the path of the .p8 file, not the key" \
-  "$ghid" "$ghsecret" "$apple_id" "$team_id" "$key_id" -----BEGIN PRIVATE KEY----- "$p8_body" -----END PRIVATE KEY-----
+  "$ghid" "$ghsecret" "$apple_id" "$team_id" "$key_id" "$pem_begin" "$p8_body" "$pem_end"
 grep -qF "$p8_body" "$tmp/out" && fail "pasted PEM text: key material in the output"
 head -c 4097 /dev/zero | tr '\0' 'A' >"$tmp/big.p8"
 bad_source "a .p8 file over 4096 bytes" "is larger than 4096 bytes" \
   "$ghid" "$ghsecret" "$apple_id" "$team_id" "$key_id" "$tmp/big.p8"
-printf -- '-----BEGIN PRIVATE KEY-----\r\n%s\r\n-----END PRIVATE KEY-----\r\n' "$p8_body" >"$tmp/crlf.p8"
+printf -- '%s\r\n%s\r\n%s\r\n' "$pem_begin" "$p8_body" "$pem_end" >"$tmp/crlf.p8"
 p8_accepted() { # name path: the .p8 path as typed is accepted and the stored value is $p8
   reset
   new_vault
