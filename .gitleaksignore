@@ -1,0 +1,2 @@
+# False positive: docs/bootstrap.md described the CI authorized_keys line ("ssh-ed25519 <key> ...")
+23ee25be9bd102160405c88a3d46400c11544ce1:docs/bootstrap.md:generic-api-key:187

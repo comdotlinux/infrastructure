@@ -38,8 +38,19 @@ variable "github_repository" {
   type        = string
 }
 
+variable "github_oidc_subject_prefix" {
+  description = "Start of the `sub` claim in this repository's OIDC tokens: `sub_claim_prefix` from `gh api repos/<owner>/<name>/actions/oidc/customization/sub`. With immutable subjects it is `repo:<owner>@<owner id>/<name>@<repository id>`, otherwise `repo:<owner>/<name>`."
+  type        = string
+}
+
 variable "github_environment" {
   description = "GitHub Environment the workflow job must run in."
   type        = string
   default     = "production"
+}
+
+variable "alarm_email" {
+  description = "Email address that receives the backup bucket alarms. Laptop only, never in the repository."
+  type        = string
+  sensitive   = true
 }

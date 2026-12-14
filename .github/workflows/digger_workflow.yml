@@ -2,7 +2,8 @@
 # workflow_dispatch on the pull request's head branch, so this file is read from that
 # branch, not from main. Only accounts with write access can create or change branches
 # in this repository (fork pull requests live in the fork), and merged branches are
-# deleted automatically. The guard and login scripts below always come from main.
+# deleted automatically. The guard, watcher, mask, login, arm1-ssh and arm1-kube scripts below
+# always come from main.
 #
 # Guards, in order:
 #   1. The `guard` job (no secret, no environment) runs scripts/digger-guard.sh from
@@ -51,11 +52,38 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DIGGER_APP_BOT: ${{ vars.DIGGER_APP_BOT }}
 
+  # Cancels this run if the `production` approval is still pending 60 minutes after
+  # the watcher starts; exits as soon as nothing is pending (scripts/approval-watcher.sh
+  # from the default branch). No environment, no secrets.
+  approval-watcher:
+    name: Approval watcher
+    needs: guard
+    runs-on: ubuntu-24.04
+    # 60 minutes of polling, one last call and the cancel.
+    timeout-minutes: 70
+    permissions:
+      actions: write # read pending deployments, cancel this run
+      contents: read # trusted checkout
+    steps:
+      - name: Check out default branch for the watcher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Cancel the run if the approval waits 60 minutes
+        run: scripts/approval-watcher.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   digger-job:
     name: Digger
     needs: guard
     runs-on: ubuntu-24.04
     environment: production
+    # Counted from the approval. A first k3s install should take a few minutes; its two
+    # waits (node, Traefik) each give up after 60 tries of at most 15 seconds.
+    timeout-minutes: 30
     permissions:
       contents: read # Digger fetches the job's commit and reads the repository
       id-token: write # GitHub OIDC token for OCI
@@ -92,6 +120,43 @@ jobs:
           OCI_TENANCY_OCID: ${{ secrets.OCI_TENANCY_OCID }}
           OCI_REGION: ${{ secrets.OCI_REGION }}
 
+      # stacks/k3s, stacks/platform and stacks/authentik reach arm-1 through the arm-1-ci tunnel:
+      # cloudflared, pinned by SHA-256, and scripts/arm1-ssh.sh from the default branch,
+      # on PATH.
+      - name: cloudflared and arm1-ssh.sh for arm-1
+        env:
+          VERSION: 2026.12.0
+          SHA256: 55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef
+        run: |
+          bin="$RUNNER_TEMP/bin"
+          install -d "$bin"
+          curl -fsSLo "$bin/cloudflared" "https://github.com/cloudflare/cloudflared/releases/download/${VERSION}/cloudflared-linux-amd64"
+          echo "$SHA256  $bin/cloudflared" | sha256sum -c -
+          chmod 755 "$bin/cloudflared"
+          install -m 755 .trusted/scripts/arm1-ssh.sh "$bin/arm1-ssh.sh"
+          echo "$bin" >>"$GITHUB_PATH"
+
+      # Only for the platform and authentik projects: the Kubernetes API on
+      # 127.0.0.1:6443 through the tunnel, and KUBE_CONFIG_PATH for the helm and
+      # kubernetes providers (scripts/arm1-kube.sh from the default branch). The
+      # kubeconfig stays in a file under $RUNNER_TEMP.
+      - name: Kubernetes API for stacks/platform and stacks/authentik
+        if: fromJSON(inputs.spec).job.projectName == 'platform' || fromJSON(inputs.spec).job.projectName == 'authentik'
+        run: |
+          if [[ ! -f .trusted/scripts/arm1-kube.sh ]]; then
+            echo "::error::scripts/arm1-kube.sh is not on the default branch"
+            exit 1
+          fi
+          .trusted/scripts/arm1-kube.sh
+        env:
+          ARM1_KUBE_HOSTNAME: ${{ secrets.ARM1_KUBE_HOSTNAME }}
+          ARM1_SSH_HOSTNAME: ${{ secrets.ARM1_SSH_HOSTNAME }}
+          ARM1_SSH_USER: ${{ secrets.ARM1_SSH_USER }}
+          ARM1_SSH_HOST_KEY: ${{ secrets.ARM1_SSH_HOST_KEY }}
+          ARM1_SSH_PRIVATE_KEY: ${{ secrets.ARM1_SSH_PRIVATE_KEY }}
+          TUNNEL_SERVICE_TOKEN_ID: ${{ secrets.ARM1_ACCESS_CLIENT_ID }}
+          TUNNEL_SERVICE_TOKEN_SECRET: ${{ secrets.ARM1_ACCESS_CLIENT_SECRET }}
+
       - name: Digger
         uses: diggerhq/digger@46af362b7c55047899dfa0cbc29f746d29f3daf0 # v0.6.157
         with:
@@ -112,6 +177,8 @@ jobs:
           # No "Refreshing state... [id=...]" lines: they print the OCID of every
           # resource in the public job log.
           TF_CLI_ARGS_plan: -concise
+          # Same for apply: the first apply printed those lines for every resource.
+          TF_CLI_ARGS_apply: -concise
           # Stack variables, all `sensitive` in the code.
           TF_VAR_state_passphrase: ${{ secrets.STATE_PASSPHRASE }}
           TF_VAR_region: ${{ secrets.OCI_REGION }}
@@ -119,3 +186,34 @@ jobs:
           TF_VAR_arm_availability_domain: ${{ secrets.ARM_AVAILABILITY_DOMAIN }}
           TF_VAR_micro_availability_domain: ${{ secrets.MICRO_AVAILABILITY_DOMAIN }}
           TF_VAR_budget_alert_email: ${{ secrets.BUDGET_ALERT_EMAIL }}
+          # stacks/k3s: TF_VAR_kube_hostname (sensitive) and what arm1-ssh.sh reads.
+          TF_VAR_kube_hostname: ${{ secrets.ARM1_KUBE_HOSTNAME }}
+          ARM1_SSH_HOSTNAME: ${{ secrets.ARM1_SSH_HOSTNAME }}
+          ARM1_SSH_USER: ${{ secrets.ARM1_SSH_USER }}
+          ARM1_SSH_HOST_KEY: ${{ secrets.ARM1_SSH_HOST_KEY }}
+          ARM1_SSH_PRIVATE_KEY: ${{ secrets.ARM1_SSH_PRIVATE_KEY }}
+          TUNNEL_SERVICE_TOKEN_ID: ${{ secrets.ARM1_ACCESS_CLIENT_ID }}
+          TUNNEL_SERVICE_TOKEN_SECRET: ${{ secrets.ARM1_ACCESS_CLIENT_SECRET }}
+
+      # What the k3s install printed (stacks/k3s keeps it out of the public plan and
+      # apply comment). This log is public: only lines with the fixed prefixes of
+      # install-k3s.sh and of the k3s installer ([INFO], [WARN], [ERROR]: none of the
+      # pinned install.sh messages names a host or address for a server install),
+      # never ssh, cloudflared or sudo text, which can name the host, the team domain or
+      # the host key. The same for apparmor-profile.sh, whose lines start with
+      # `apparmor: `.
+      - name: k3s install log
+        if: always()
+        run: |
+          log="$RUNNER_TEMP/k3s-install.log"
+          if [[ ! -f $log ]]; then echo "no k3s install in this job"; else
+            grep -E '^(install-k3s: |firewall: |\[(INFO|WARN|ERROR)\] )' "$log" ||
+              echo "no line from install-k3s.sh: the SSH connection failed before it ran"
+            echo "Full output of the script: /var/log/k3s-install.log on arm-1. ssh and cloudflared messages are not shown."
+          fi
+          log="$RUNNER_TEMP/k3s-apparmor.log"
+          if [[ ! -f $log ]]; then echo "no AppArmor profile change in this job"; else
+            grep -E '^apparmor: ' "$log" ||
+              echo "no line from apparmor-profile.sh: the SSH connection failed before it ran"
+            echo "Full output of the script: /var/log/k3s-apparmor.log on arm-1. ssh and cloudflared messages are not shown."
+          fi

@@ -7,6 +7,7 @@
 #   - IAM policies for both users
 #   - the secret store: a shared vault with a software-protected master key
 #   - a quota that forbids paid Virtual Private Vaults
+#   - in backup.tf: the authentik backup bucket, its S3 key user and alarms
 
 data "oci_objectstorage_namespace" "this" {
   compartment_id = var.tenancy_ocid
@@ -15,7 +16,7 @@ data "oci_objectstorage_namespace" "this" {
 locals {
   namespace = data.oci_objectstorage_namespace.this.namespace
   # Exact `sub` claim of a GitHub job that declares `environment: <name>`.
-  oidc_subject = "repo:${var.github_repository}:environment:${var.github_environment}"
+  oidc_subject = "${var.github_oidc_subject_prefix}:environment:${var.github_environment}"
   # `aud` that scripts/oci-oidc-login.sh requests; GitHub's default audience is refused.
   oidc_audience = "oci-token-exchange"
 }
@@ -208,11 +209,15 @@ resource "oci_identity_policy" "github_ci" {
     ["{QUOTA_INSPECT, QUOTA_READ, QUOTA_UPDATE} in tenancy", ""],
     # Budget and alert rules: everything except deleting them.
     ["manage usage-budgets in tenancy", ", request.operation != 'DeleteBudget', request.operation != 'DeleteAlertRule'"],
-    # Secret store: this vault and its key only.
+    # Secret store: this vault and its key only, and no secret named authentik-*
+    # (bootstrap/arm-1/vm-env.sh writes those from the laptop). A request without a
+    # secret name (listing; possibly creating) fails the name condition and is declined
+    # (Oracle, "Conditions"); listing names and metadata stays possible through inspect.
     ["use vaults in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}'"],
     ["use keys in tenancy", ", target.key.id = '${oci_kms_key.store.id}'"],
-    ["manage secrets in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}'"],
-    ["read secret-bundles in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}'"],
+    ["inspect secrets in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}'"],
+    ["manage secrets in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}', target.secret.name != /authentik-*/"],
+    ["read secret-bundles in tenancy", ", target.vault.id = '${oci_kms_vault.store.id}', target.secret.name != /authentik-*/"],
   ] : "Allow any-user to ${s[0]} where all {request.user.id = '${oci_identity_domains_user.github_ci.ocid}'${s[1]}}"]
 }
 

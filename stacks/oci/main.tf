@@ -1,6 +1,7 @@
 # Existing resources, adopted with `tofu import` from the owner's laptop.
 # Bodies mirror the live settings read on 2026-12-13; the target after import is a
 # plan with "No changes".
+# Changes from here on go through pull requests: Digger plans, the owner approves.
 
 # --- Network -----------------------------------------------------------------
 
@@ -156,7 +157,7 @@ resource "oci_limits_quota" "always_free_cap_services" {
     "set load-balancer quota lb-flexible-count to 1 in tenancy",
     "set load-balancer quota lb-flexible-bandwidth-sum to 10 in tenancy",
     "set block-storage quota backup-count to 5 in tenancy",
-    "set object-storage quota storage-bytes to 21474836480 in tenancy",
+    "set object-storage quota storage-bytes to 10737418240 in tenancy",
   ]
 
   lifecycle {
