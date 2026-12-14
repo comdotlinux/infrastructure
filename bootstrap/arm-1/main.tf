@@ -1,8 +1,10 @@
 # Run once from the owner's laptop: the Cloudflare tunnel through which GitHub-hosted
 # runners reach arm-1 (SSH now, the k3s API later), the DNS records for it, and the
 # Cloudflare Access application that lets only one service token through. No inbound
-# port on arm-1 is opened; cloudflared connects outbound. In authentik.tf: the public
-# tunnel of authentik, which cloudflared inside the cluster runs.
+# port on arm-1 is opened; cloudflared connects outbound. The same tunnel carries the
+# owner's own SSH on a separate hostname behind a separate Access application (email
+# one-time PIN, owner only). In authentik.tf: the public tunnel of authentik, which
+# cloudflared inside the cluster runs.
 #
 # Credentials: CLOUDFLARE_API_TOKEN in the environment (Account: Cloudflare Tunnel
 # Edit, Access: Apps and Policies Edit, Access: Service Tokens Edit; Zone: DNS Edit).
@@ -67,6 +69,18 @@ variable "kube_hostname" {
   sensitive   = true
 }
 
+variable "owner_ssh_hostname" {
+  description = "Public hostname for the owner's SSH to arm-1 through the tunnel, for example ssh-arm1.example.org. Not the CI hostname."
+  type        = string
+  sensitive   = true
+}
+
+variable "owner_email" {
+  description = "The only email address the owner's Access policy lets in (one-time PIN login)."
+  type        = string
+  sensitive   = true
+}
+
 variable "auth_hostname" {
   description = "Public hostname of authentik, for example auth.example.org. Same zone; no Access application in front of it."
   type        = string
@@ -89,6 +103,13 @@ locals {
       required  = true
       team_name = var.team_name
       aud_tag   = [cloudflare_zero_trust_access_application.arm1.aud]
+    }
+  }
+  require_owner_access = {
+    access = {
+      required  = true
+      team_name = var.team_name
+      aud_tag   = [cloudflare_zero_trust_access_application.owner_ssh.aud]
     }
   }
 }
@@ -115,6 +136,12 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "arm1" {
         hostname       = var.kube_hostname
         service        = "tcp://localhost:6443"
         origin_request = local.require_access
+      },
+      {
+        # The owner's SSH (docs/ssh-access.md): own hostname, own Access application.
+        hostname       = var.owner_ssh_hostname
+        service        = "ssh://localhost:22"
+        origin_request = local.require_owner_access
       },
       {
         service = "http_status:404"
@@ -180,6 +207,50 @@ resource "cloudflare_zero_trust_access_application" "arm1" {
   service_auth_401_redirect = true
   app_launcher_visible      = false
   session_duration          = "1h"
+}
+
+# --- The owner's SSH (docs/ssh-access.md) --------------------------------------------
+# Separate from the CI application, so that each can be revoked on its own and CI keeps
+# its 401 answer and one-hour session.
+
+resource "cloudflare_dns_record" "owner_ssh" {
+  zone_id = var.cloudflare_zone_id
+  name    = var.owner_ssh_hostname
+  type    = "CNAME"
+  content = "${cloudflare_zero_trust_tunnel_cloudflared.arm1.id}.cfargotunnel.com"
+  proxied = true
+  ttl     = 1
+  comment = "arm-1 owner SSH, via Cloudflare tunnel and Access"
+}
+
+resource "cloudflare_zero_trust_access_policy" "owner_ssh" {
+  account_id = var.cloudflare_account_id
+  name       = "arm-1 owner SSH"
+  decision   = "allow"
+
+  include = [{
+    email = {
+      email = var.owner_email
+    }
+  }]
+}
+
+resource "cloudflare_zero_trust_access_application" "owner_ssh" {
+  account_id = var.cloudflare_account_id
+  name       = "arm-1 owner SSH"
+  type       = "self_hosted"
+
+  destinations = [
+    { type = "public", uri = var.owner_ssh_hostname },
+  ]
+
+  policies = [{
+    id         = cloudflare_zero_trust_access_policy.owner_ssh.id
+    precedence = 1
+  }]
+
+  app_launcher_visible = false
+  session_duration     = "24h"
 }
 
 data "cloudflare_zero_trust_tunnel_cloudflared_token" "arm1" {

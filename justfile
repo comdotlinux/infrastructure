@@ -107,6 +107,23 @@ state-github-rotate-oidc:
 oci *args:
     stacks/oci/run.sh "$@"
 
+# --- SSH to both VMs: laptop only (docs/ssh-access.md) ---
+
+# Print the ssh_config Host blocks for arm-1 and micro-1 through Cloudflare Access (writes nothing)
+[group('laptop: ssh')]
+ssh-config:
+    scripts/ssh-config.sh
+
+# Break-glass: open port 22 for this laptop's public IPv4 /32 on both VMs (asks first; --yes skips)
+[group('laptop: ssh')]
+break-glass-open *args:
+    scripts/break-glass-ssh.sh open "$@"
+
+# Break-glass: remove every break-glass port 22 rule again (asks first; --yes skips)
+[group('laptop: ssh')]
+break-glass-close *args:
+    scripts/break-glass-ssh.sh close "$@"
+
 # --- micro-1: laptop only ---
 
 # tofu in bootstrap/micro-1 (tunnel, DNS), e.g. `just micro1 plan`

@@ -87,4 +87,5 @@ The project must never cost money.
 - [k3s](docs/k3s.md): `stacks/k3s`, k3s config, arm-1 firewall rules, kubeconfig, upgrades.
 - [Tooling](docs/tooling.md): `mise.toml`, `justfile`, `just --list`; which recipes are laptop-only.
 - [Platform](docs/platform.md): `stacks/platform`, operators, versions, `arm1-kube.sh` API access.
+- [SSH access](docs/ssh-access.md): owner SSH to both VMs via Cloudflare Access, `just ssh-config`, break-glass.
 - [authentik](docs/authentik.md): `stacks/authentik`, backups, access runbook (authentik, PostgreSQL), secrets inventory.

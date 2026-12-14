@@ -15,14 +15,15 @@ purpose only:
 | `state-passphrase`     | state encryption passphrase, mode 600, also in the password manager                   |
 | `stack-oci.vars`       | exports the availability domains and the budget alert email                           |
 | `import-stack-oci.sh`  | one-time `tofu import` of the existing resources, with their OCIDs                    |
-| `micro-1.vars`         | exports the Cloudflare account id, zone id, hostname and `MICRO1_SSH`                 |
+| `micro-1.vars`         | exports Cloudflare account id, zone id, team name, two hostnames, owner email, SSH    |
 | `cloudflare-token`     | Cloudflare API token (permissions below), mode 600                                    |
-| `arm-1.vars`           | exports Cloudflare account id, zone id, team name, three hostnames, SSH               |
+| `arm-1.vars`           | exports Cloudflare account id, zone id, team name, four hostnames, owner email, SSH   |
 | `arm-1-ci-ed25519.pub` | CI public key for arm-1; the private key is never kept on the laptop                  |
 
 The Cloudflare API token needs, for `bootstrap/micro-1`: Account, Cloudflare Tunnel,
-Edit; Zone, DNS, Edit. `bootstrap/arm-1` needs in addition: Account, Access: Apps and
-Policies, Edit; Account, Access: Service Tokens, Edit (the API names these "Access:
+Edit; Account, Access: Apps and Policies, Edit (the owner's SSH application,
+[ssh-access.md](ssh-access.md)); Zone, DNS, Edit. `bootstrap/arm-1` needs in addition:
+Account, Access: Service Tokens, Edit (the API names these "Access:
 Apps and Policies Write" and "Access: Service Tokens Write"). The zone of the arm-1
 hostnames must be in the token's DNS zone resources.
 
@@ -288,6 +289,8 @@ tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.
 `arm-1.vars` exports `TF_VAR_cloudflare_account_id`, `TF_VAR_cloudflare_zone_id`,
 `TF_VAR_team_name` (the Zero Trust team name), `TF_VAR_ssh_hostname`,
 `TF_VAR_kube_hostname`, `TF_VAR_auth_hostname` (authentik, in the same zone),
+`TF_VAR_owner_ssh_hostname` and `TF_VAR_owner_email` (the owner's SSH,
+[ssh-access.md](ssh-access.md)),
 `ARM1_SSH` (the owner's `user@host` for arm-1) and optionally `ARM1_CI_USER`
 (default `ubuntu`).
 

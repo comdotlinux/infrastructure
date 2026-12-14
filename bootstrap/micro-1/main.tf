@@ -1,9 +1,12 @@
 # Run once from the owner's laptop: the Cloudflare tunnel that carries GitHub webhooks
-# to the Digger backend on micro-1, and the DNS record for it. No inbound port on
-# micro-1 is opened; cloudflared connects outbound.
+# to the Digger backend on micro-1, and the DNS record for it. The same tunnel carries
+# the owner's own SSH on a second hostname behind a Cloudflare Access application
+# (email one-time PIN, owner only). No inbound port on micro-1 is opened; cloudflared
+# connects outbound.
 #
 # Credentials: CLOUDFLARE_API_TOKEN in the environment (Account: Cloudflare Tunnel
-# Edit, Zone: DNS Edit). State stays local (gitignored) and encrypted.
+# Edit, Access: Apps and Policies Edit; Zone: DNS Edit). State stays local (gitignored)
+# and encrypted.
 
 terraform {
   required_version = "~> 1.13.0"
@@ -56,6 +59,24 @@ variable "digger_hostname" {
   type        = string
 }
 
+variable "ssh_hostname" {
+  description = "Public hostname for the owner's SSH to micro-1 through the tunnel, for example ssh-micro1.example.org. Same zone."
+  type        = string
+  sensitive   = true
+}
+
+variable "owner_email" {
+  description = "The only email address the owner's Access policy lets in (one-time PIN login)."
+  type        = string
+  sensitive   = true
+}
+
+variable "team_name" {
+  description = "Zero Trust team name (the <team> of <team>.cloudflareaccess.com); cloudflared checks the Access token against it."
+  type        = string
+  sensitive   = true
+}
+
 variable "enable_github_app_setup" {
   description = "Route the GitHub App setup paths (/github/setup, /github/exchange-code, /github/callback) to the backend. Set to true only while creating or installing the GitHub App, then back to false."
   type        = bool
@@ -98,6 +119,20 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "digger" {
           service  = "http://web:3000"
         },
         {
+          # The owner's SSH (docs/ssh-access.md). cloudflared runs in a container:
+          # host.docker.internal is the host (extra_hosts in compose.yml). cloudflared
+          # also refuses a request without a valid Access token for this application.
+          hostname = var.ssh_hostname
+          service  = "ssh://host.docker.internal:22"
+          origin_request = {
+            access = {
+              required  = true
+              team_name = var.team_name
+              aud_tag   = [cloudflare_zero_trust_access_application.owner_ssh.aud]
+            }
+          }
+        },
+        {
           service = "http_status:403"
         },
       ],
@@ -113,6 +148,46 @@ resource "cloudflare_dns_record" "digger" {
   proxied = true
   ttl     = 1
   comment = "Digger backend on micro-1, via Cloudflare tunnel"
+}
+
+resource "cloudflare_dns_record" "owner_ssh" {
+  zone_id = var.cloudflare_zone_id
+  name    = var.ssh_hostname
+  type    = "CNAME"
+  content = "${cloudflare_zero_trust_tunnel_cloudflared.digger.id}.cfargotunnel.com"
+  proxied = true
+  ttl     = 1
+  comment = "micro-1 owner SSH, via Cloudflare tunnel and Access"
+}
+
+resource "cloudflare_zero_trust_access_policy" "owner_ssh" {
+  account_id = var.cloudflare_account_id
+  name       = "micro-1 owner SSH"
+  decision   = "allow"
+
+  include = [{
+    email = {
+      email = var.owner_email
+    }
+  }]
+}
+
+resource "cloudflare_zero_trust_access_application" "owner_ssh" {
+  account_id = var.cloudflare_account_id
+  name       = "micro-1 owner SSH"
+  type       = "self_hosted"
+
+  destinations = [
+    { type = "public", uri = var.ssh_hostname },
+  ]
+
+  policies = [{
+    id         = cloudflare_zero_trust_access_policy.owner_ssh.id
+    precedence = 1
+  }]
+
+  app_launcher_visible = false
+  session_duration     = "24h"
 }
 
 data "cloudflare_zero_trust_tunnel_cloudflared_token" "digger" {

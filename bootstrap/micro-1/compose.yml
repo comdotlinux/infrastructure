@@ -69,6 +69,9 @@ services:
     command: ["tunnel", "--no-autoupdate", "run", "--post-quantum"]
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in secrets.env}
+    # The owner's SSH route goes to the host's sshd (docs/ssh-access.md).
+    extra_hosts:
+      - host.docker.internal:host-gateway
     depends_on:
       - web
     mem_limit: 128m

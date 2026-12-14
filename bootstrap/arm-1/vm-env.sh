@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Laptop only: prepare arm-1 for CI access through the tunnel, over the owner's own SSH
-# session (ARM1_SSH, the public port 22, ssh-agent). Nothing secret is printed or
+# session (ARM1_SSH: the public port 22, or the arm-1-access alias through Cloudflare
+# Access from docs/ssh-access.md; ssh-agent). Nothing secret is printed or
 # passed as an argument: tokens, keys and passwords go to the VM and to the OCI CLI on
 # stdin.
 # The owner's account on the VM needs sudo without a password (sudo -n).
