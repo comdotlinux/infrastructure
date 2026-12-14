@@ -527,7 +527,7 @@ printf '%s\n' "$vars" >"$tmp/conf/arm-1.vars"
 # identity-secrets: three typed values, the demo client secret made once, the demo root
 # URL from arm-1.vars; Vault copies first, then namespace oidc-demo and three Secrets.
 id_vars="$vars TF_VAR_oidc_demo_hostname=oidc-demo.example.org"
-gid=fake-google-client-id.apps.example.org gsecret=fake-google-client-secret-0123456789
+gid=fake-google-client-id.apps.googleusercontent.com gsecret=fake-google-client-secret-0123456789
 api_token=fake-authentik-api-token-0123456789
 printf '%s\n%s\n%s\n' "$gid" "$gsecret" "$api_token" >"$tmp/identity-in"
 identity_items=$(sed -n "/^identity_items='/,/'\$/p" "$here/vm-env.sh" | sed "s/^identity_items='//; s/'\$//")
@@ -607,6 +607,45 @@ printf '\n\nyet-another-token\n' >"$tmp/identity-token2"
 check 1 "identity-secrets, demo secret differs on arm-1" identity-secrets <"$tmp/identity-token2"
 grep -q 'differs from the Vault copy; nothing written' "$tmp/out" || fail "identity-secrets: no reason given for the refusal"
 [[ $(versions authentik-ci-api-token) == "$tokens" ]] || fail "a refused identity-secrets run added a Vault version"
+printf '%s\n' "$vars" >"$tmp/conf/arm-1.vars"
+
+# Typed values are trimmed; a client id of the wrong form is refused with nothing written.
+printf '%s\n' "$id_vars" >"$tmp/conf/arm-1.vars"
+reset
+new_vault
+printf '  %s \t\n\t%s  \n %s\t\n' "$gid" "$gsecret" "$api_token" >"$tmp/identity-padded"
+check 0 "identity-secrets, padded values" identity-secrets <"$tmp/identity-padded"
+[[ $(vault authentik-google-client-id) == "$gid" && $(vault authentik-google-client-secret) == "$gsecret" &&
+  $(vault authentik-ci-api-token) == "$api_token" ]] || fail "padded values not stored trimmed in the Vault"
+identity_same_as_vault "identity-secrets, padded values"
+reset
+new_vault
+printf '%s\n%s\n%s\n' bad-client-id.example.org "$gsecret" "$api_token" >"$tmp/identity-bad"
+check 1 "identity-secrets, bad Google client id" identity-secrets <"$tmp/identity-bad"
+grep -q 'authentik-google-client-id does not end in .apps.googleusercontent.com' "$tmp/out" || fail "bad client id: no reason given"
+no_identity_value "identity-secrets, bad client id" bad-client-id.example.org
+[[ -z $(ls "$FAKE_VAULT") && ! -e $root/k8s/ns/oidc-demo ]] || fail "a bad client id left something written"
+
+# Vault copies present, arm-1 Secrets gone (a rebuilt VM): Enter three times rebuilds them.
+new_vault
+check 0 "identity-secrets, first run for the rebuild" identity-secrets <"$tmp/identity-in"
+reset
+check 0 "identity-secrets, Enter x3 on a rebuilt arm-1" identity-secrets </dev/null
+identity_same_as_vault "identity-secrets, rebuilt arm-1"
+grep -qx 'pod-security.kubernetes.io/enforce=restricted' "$root/k8s/ns/oidc-demo" || fail "rebuild: namespace oidc-demo not restricted"
+[[ $(versions authentik-ci-api-token) == 1 && $(versions authentik-oidc-demo-client-secret) == 1 ]] || fail "rebuild: a new Vault version"
+no_identity_value "identity-secrets, rebuilt arm-1"
+
+# authentik-secrets after identity-secrets on the same cluster: both sets stay intact.
+reset
+new_vault
+check 0 "identity-secrets, before authentik-secrets" identity-secrets <"$tmp/identity-in"
+check 0 "authentik-secrets after identity-secrets" authentik-secrets <"$tmp/pw"
+same_as_vault "authentik-secrets after identity-secrets"
+identity_same_as_vault "authentik-secrets after identity-secrets"
+export FAKE_AK_TOKEN
+check 0 "check, both sets match" check
+[[ $(grep -c ': match$' "$tmp/out") == 14 ]] || fail "check: not 14 matches: $(cat "$tmp/out")"
 printf '%s\n' "$vars" >"$tmp/conf/arm-1.vars"
 
 check 1 "unknown subcommand" install

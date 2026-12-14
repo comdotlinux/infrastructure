@@ -150,12 +150,15 @@ vault_put() {
     echo "Vault $name: created"
   fi
 }
-# valid <name> <value>: refuses empty values and malformed URLs before anything is written.
+# valid <name> <value>: refuses empty values, malformed URLs and a Google client id of the wrong form before anything is written.
 valid() {
   [[ -n $2 ]] || die "no value for $1"
   case $1 in
     authentik-base-url | authentik-backup-s3-endpoint | authentik-oidc-demo-root-url)
       [[ $2 =~ ^https://[a-z0-9.-]+$ ]] || die "$1 is not https://<hostname>"
+      ;;
+    authentik-google-client-id)
+      [[ $2 == *.apps.googleusercontent.com ]] || die "$1 does not end in .apps.googleusercontent.com (value not shown)"
       ;;
   esac
 }
@@ -437,6 +440,7 @@ print("pbkdf2_sha256$1000000$" + salt + "$" + digest)')
       v=''
       IFS= read -rs -p "$name (not shown; Enter keeps the Vault copy): " v || true
       echo >&2
+      v=${v#"${v%%[![:space:]]*}"} v=${v%"${v##*[![:space:]]}"} # a pasted value often carries spaces or a newline
       if [[ -z $v && -n $(vault_id "$name") ]]; then
         v=$(vault_get "$name") || die "cannot read the Vault copy $name"
       fi

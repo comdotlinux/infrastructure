@@ -23,8 +23,8 @@ and binding, the demo Deployment).
   `http://oidc-demo.oidc-demo.svc.cluster.local:9009`, and its proxied DNS record
   (`bootstrap/arm-1/authentik.tf`). No new tunnel, no new tunnel token.
 - `stacks/identity` talks to the authentik API with the token of the service account
-  `ci-identity`, whose role `identity-iac` holds only the permissions below. It is not
-  a superuser.
+  `ci-identity`, whose role `identity-iac` holds the global permissions below. It is
+  not a superuser, but [the token is effectively an authentik admin](#trust-level-of-the-ci-identity-token).
 
 ## Order
 
@@ -113,18 +113,23 @@ As `akadmin` in the admin interface (password and TOTP).
    | `authentik_rbac.view_system_settings`                        | the footer link                                      |
    | `authentik_rbac.edit_system_settings`                        | the footer link                                      |
 
-   Deliberately missing: `delete_identificationstage` (a destroy of the imported
-   stage fails instead of deleting authentik's default login stage), any `add_flow`,
-   `change_flow` or stage `add_` permission (no MFA flow: Google 2-Step is trusted),
+   These permissions are global and are not a least-privilege set: see
+   [Trust level of the `ci-identity` token](#trust-level-of-the-ci-identity-token).
+   Not granted: `delete_identificationstage` (a destroy of the imported stage fails
+   instead of deleting authentik's default login stage), any `add_flow`, `change_flow`
+   or stage `add_` permission (no MFA flow: Google 2-Step is trusted),
    `authentik_crypto.view_certificatekeypair_key` and
    `view_certificatekeypair_certificate` (`stacks/identity` must look the key up
    with `fetch_key = false` and `fetch_certificate = false`), any user, role or token
    permission, and "Can access admin interface". A missing permission shows as HTTP
    403 in the plan; add that one permission, never superuser.
 
-   `authentik_rbac.edit_system_settings` covers every system setting, not only the
-   footer links: the token could also change, for example, impersonation or the
-   default token duration. The owner's plan review is the barrier there.
+   `authentik_rbac.edit_system_settings` covers every system setting of authentik
+   (`authentik/admin/api/settings.py`), not only the footer links: also `base_url`,
+   `flags` and impersonation, and the default token duration. PR B must check whether
+   the provider's system-settings resource sends a full PUT that would reset the
+   settings it does not manage; if it does, it must manage them all or use another
+   route for the footer link.
 3. **Directory**, **Users**, **Create Service account**: username `ci-identity`,
    **Create group** off. authentik shows a generated app password once: it is not
    needed; delete it afterwards under **Directory**, **Tokens and App passwords**
@@ -136,15 +141,54 @@ As `akadmin` in the admin interface (password and TOTP).
    365 days from today. Copy the key (the copy action in the token list). It goes into
    `just arm1-identity-secrets` and nowhere else.
 
+## Trust level of the `ci-identity` token
+
+The token is effectively an authentik admin. It is not a least-privilege credential,
+and this document does not claim it is:
+
+- Global `add_oauthsource` and `change_oauthsource` plus `change_identificationstage`
+  let a holder add an OAuth source that points at their own identity provider, with
+  email or username linking, put it on the login page, and sign in as any user,
+  including `akadmin`. Google logins skip authentik MFA, so no second factor stops it.
+- Global `change_group` and `delete_group` can remove `akadmin` from the group
+  "authentik Admins" or delete that group.
+- Global `change_application` and `change_oauth2provider` reach every application and
+  provider created later, not only the demo.
+- `edit_system_settings` covers every system setting (see above).
+
+The token sits in Secret `authentik/authentik-ci-token`. Every Digger job that holds
+the cluster-admin kubeconfig can read it. That kubeconfig already reaches authentik's
+database and its secret key, so the token gives no reach beyond cluster admin: the
+trust level is the same. Keep the 365-day expiry.
+
+### Tightening after the first apply
+
+Once `stacks/identity` has created its objects, replace the global `add_*`, `change_*`
+and `delete_*` permissions of `identity-iac` with object permissions on exactly the
+created objects: the `google` source, the `oidc-demo` provider and application, the
+group `oidc-demo-users`, the policy binding, and the default identification stage.
+Keep only the global `view_*` permissions that the plan needs. Planned as a
+follow-up in PR B. Not yet done.
+
+## Demo namespace
+
+Namespace `oidc-demo` enforces Pod Security `restricted` (see [Secrets](#secrets)).
+The demo Deployment of PR B must run as non-root, set the seccomp profile
+`RuntimeDefault`, drop `ALL` capabilities and forbid privilege escalation, or the pods
+are refused. `stacks/identity` must not declare the namespace: `identity-secrets` on
+the laptop creates it. If the stack has to own it, it must import it first.
+
 ## Secrets
 
 `vm-env.sh identity-secrets` (recipe `just arm1-identity-secrets`) works like
 `authentik-secrets` ([bootstrap.md](bootstrap.md#secrets-for-authentik)): Vault copy
 first, with the owner's OCI CLI session, then the Secret on arm-1 over the owner's SSH
 session, values only on stdin. It asks for the three typed values at prompts that do
-not echo; pressing Enter keeps the Vault copy, so a later run can change one value
-alone, and a run with three times Enter rewrites the Secrets from the Vault after a
-rebuild. It creates namespace `oidc-demo` with Pod Security `restricted` enforced.
+not echo; each value is trimmed of leading and trailing whitespace, and the Google
+client ID must end in `.apps.googleusercontent.com` (otherwise the run stops before it
+writes anything; the value is not shown). Pressing Enter keeps the Vault copy, so a
+later run can change one value alone, and a run with three times Enter rewrites the
+Secrets from the Vault after a rebuild (covered by `vm-env.test.sh`). It creates namespace `oidc-demo` with Pod Security `restricted` enforced.
 Before writing anything it compares the kept value on arm-1 with its Vault copy and
 stops if they differ. It restarts nothing.
 
