@@ -438,8 +438,9 @@ Vault copy.
 
 - arm-1 rebuilt: `bootstrap/arm-1/vm-env.sh restore-secrets` writes every Secret from
   its Vault copy ([Oracle Vault](#oracle-vault)); then the stack is applied again.
-- Database: restore from the bucket with CloudNativePG's recovery bootstrap. Not yet
-  written or tried.
+- Database: restore from the bucket with CloudNativePG's recovery bootstrap, as the
+  [Restore test](#restore-test) does into a separate cluster. Restoring over the live
+  cluster is not yet written or tried.
 - Bootstrap hash: authentik validates it only on a fresh install (empty database;
   `signals.py` returns before the check once `Setup` is set). If authentik moves to a
   Django whose PBKDF2 iteration default differs from the 1,000,000 of Django 5.2, a
@@ -491,6 +492,67 @@ Vault copy.
 
   Not yet tried.
 
+## Restore test
+
+`scripts/restore-test.sh` restores the latest backup of `authentik-db` into a second
+`Cluster`, `authentik-db-restore-test`, in the namespace `authentik`, and checks the
+copy with read-only SQL. The owner runs it from the laptop over the SSH session from
+`arm-1.vars` (`sudo -n k3s kubectl`); agents never do. Built and tested offline
+(`scripts/restore-test.test.sh`); not yet run against arm-1.
+
+```sh
+just restore-test-start         # create the test cluster; refuses if it exists
+just restore-test-check         # wait up to 20 minutes for Ready, then PASS or FAIL
+just restore-test-status        # the test cluster and its pods
+just restore-test-clean         # list what would be deleted
+just restore-test-clean --yes   # delete it
+```
+
+What `start` applies:
+
+- A `Cluster` with one instance, the same `imageName` as `authentik-db` (read from
+  the live cluster with `kubectl get`), 5Gi `local-path` on the boot volume,
+  requests 100m CPU and 256Mi memory, limit 1Gi. `bootstrap.recovery` reads from an
+  `externalCluster` with the Barman Cloud Plugin, `barmanObjectName:
+  authentik-backups` and `serverName: authentik-db`, the syntax of the plugin docs
+  for v0.16.0 ("Restoring a Cluster",
+  <https://cloudnative-pg.io/plugin-barman-cloud/docs/usage/>). Recovery replays to
+  the latest archived WAL. `database` and `owner` are `authentik`, so CloudNativePG
+  makes no `app` database; it makes its own Secrets for the test cluster (an `-app`
+  Secret with a new password for the copy's `authentik` role, and certificates).
+- A `NetworkPolicy` `authentik-db-restore-test-ingress`: the test pods accept TCP
+  8000 and 5432 from the CloudNativePG operator only, as `authentik-db-ingress` does
+  for the live cluster. `default-deny-ingress` would otherwise block the operator;
+  authentik pods get no access. Egress is open in the namespace, so the restore
+  reaches Object Storage.
+
+Why it is safe:
+
+- A separate cluster: the live `authentik-db` is only read (`get`), authentik keeps
+  using it.
+- No archiving: the test cluster has no `.spec.plugins`, so no WAL archiver, and no
+  `ScheduledBackup` names it. It reads the bucket and never writes to it. The plugin
+  docs: without `.spec.plugins` a restored cluster does not archive WAL.
+- No cost: `local-path` is a directory on the boot volume, no new block volume.
+  Requests to Object Storage: one restore reads one base backup and the WAL since it,
+  some hundreds of requests at most, against 50,000 a month in Always Free.
+- `clean` lists the `Cluster`, its PVCs (found by the label
+  `cnpg.io/cluster=authentik-db-restore-test`) and the `NetworkPolicy`, and deletes
+  only with `--yes`. It refuses any name other than those test names, so it never
+  deletes `authentik-db` or `authentik-backups`. The Secrets CloudNativePG made for
+  the test cluster go with the `Cluster` (owner references).
+
+What `check` prints and what PASS means. One query as `postgres` over the local
+socket (`kubectl exec ... -c postgres -- psql -d authentik -At`) prints only counts
+and booleans, never a password hash, TOTP secret, token or email: the number of
+users named `akadmin`, the number of users, the number of TOTP devices, whether the
+copy is still in recovery, its timeline and the time of the last replayed
+transaction. PASS: the cluster became Ready within 20 minutes, exactly one `akadmin`,
+at least one user and one TOTP device, and the copy is promoted (not in recovery).
+That shows a base backup and its WAL in the bucket restore to a working database with
+the authentik data. It does not start authentik against the copy. Run `clean --yes`
+afterwards: the copy holds the same data as the live database.
+
 ## Not yet tested
 
 Checked on 2026-12-14 and so no longer listed: authentik 2026.11 runs on k3s
@@ -498,8 +560,8 @@ v1.37.3 (server and worker Running, 1/1); authentik accepted the bootstrap passw
 hash (`akadmin` logged in with the Vault password over the port-forward, then over
 the public hostname, TOTP enrolled).
 
-- A restore from the bucket ([Disaster recovery](#disaster-recovery)) and the WAL
-  volume per day. Backups and WAL archiving to Oracle work
+- A restore from the bucket: the [Restore test](#restore-test) is built, not yet
+  run. The WAL volume per day. Backups and WAL archiving to Oracle work
   (`ContinuousArchiving` and `LastBackupSucceeded` true, 2026-12-14).
 - `verify-full` against CloudNativePG's server certificate.
 - That the network policies refuse a connection from another namespace. With the
