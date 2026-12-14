@@ -89,4 +89,4 @@ The project must never cost money.
 - [Platform](docs/platform.md): `stacks/platform`, operators, versions, `arm1-kube.sh` API access.
 - [SSH access](docs/ssh-access.md): owner SSH to both VMs via Cloudflare Access, `just ssh-config`, break-glass.
 - [authentik](docs/authentik.md): `stacks/authentik`, backups, access runbook (authentik, PostgreSQL), secrets inventory.
-- [Identity](docs/identity.md): step 6, Google sign-in and OIDC demo; owner runbook (Google console, `identity-iac` role, API token), `vm-env.sh identity-secrets`.
+- [Identity](docs/identity.md): step 6, Google sign-in and OIDC demo; `stacks/identity`, owner runbook (Google console, `identity-iac` role, API token), `vm-env.sh identity-secrets`.

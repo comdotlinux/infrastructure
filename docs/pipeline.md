@@ -32,7 +32,7 @@ is mergeable and not diverged, no apply after merge, no draft pull requests.
 
 ## Projects
 
-`digger.yml` has four projects, each with its own state key in the same bucket and the
+`digger.yml` has five projects, each with its own state key in the same bucket and the
 same state and plan encryption:
 
 - `oci` (`stacks/oci`): VMs, network, quotas, budget. Planned and applied.
@@ -45,6 +45,10 @@ same state and plan encryption:
   public tunnel, with Helm and the kubernetes provider over the k3s API
   ([authentik.md](authentik.md)). `depends_on: [platform]`. Planned and applied through
   Digger on pull requests (#30, #32).
+- `identity` (`stacks/identity`): the Google source, the footer link and the OIDC demo
+  application in authentik (authentik provider, public hostname, token from a Secret),
+  the demo's Deployment, Service and network policies over the k3s API
+  ([identity.md](identity.md)). `depends_on: [authentik]`. Not yet planned.
 
 Before the Digger step, the job installs `cloudflared` (release binary pinned by
 version and SHA-256, the same version as on arm-1) into `$RUNNER_TEMP/bin`, copies
@@ -60,8 +64,8 @@ the values `arm1-ssh.sh` reads, from the `ARM1_*` secrets, with the service toke
 under cloudflared's names `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SECRET`.
 For every other directory each of these variables is an empty string (an expression
 `dir == 'stacks/k3s' && secret || ''` per variable), so the SSH private key and the
-Access service token never reach a `stacks/oci` job. For `stacks/platform` and
-`stacks/authentik` only, a
+Access service token never reach a `stacks/oci` job. For `stacks/platform`,
+`stacks/authentik` and `stacks/identity` only, a
 step before Digger runs `scripts/arm1-kube.sh` from `.trusted`: the k3s API on
 `127.0.0.1:6443` through the tunnel and `KUBE_CONFIG_PATH` for the helm and
 kubernetes providers

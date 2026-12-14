@@ -5,7 +5,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 set positional-arguments
 
-tofu_dirs := "bootstrap/state bootstrap/micro-1 bootstrap/arm-1 stacks/oci stacks/k3s stacks/platform stacks/authentik"
+tofu_dirs := "bootstrap/state bootstrap/micro-1 bootstrap/arm-1 stacks/oci stacks/k3s stacks/platform stacks/authentik stacks/identity"
 arm1_vars := "${INFRA_CONFIG_DIR:-$HOME/.config/infrastructure}/arm-1.vars"
 
 # List the recipes
