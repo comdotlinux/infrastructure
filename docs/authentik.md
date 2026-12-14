@@ -493,23 +493,24 @@ Vault copy.
 
 ## Not yet tested
 
+Checked on 2026-12-14 and so no longer listed: authentik 2026.11 runs on k3s
+v1.37.3 (server and worker Running, 1/1); authentik accepted the bootstrap password
+hash (`akadmin` logged in with the Vault password over the port-forward, then over
+the public hostname, TOTP enrolled).
+
 - A restore from the bucket ([Disaster recovery](#disaster-recovery)) and the WAL
   volume per day. Backups and WAL archiving to Oracle work
   (`ContinuousArchiving` and `LastBackupSucceeded` true, 2026-12-14).
 - `verify-full` against CloudNativePG's server certificate.
-- authentik 2026.11 on Kubernetes 1.37; the bootstrap hash accepted by authentik
-  (checked against Django 5.2.20 offline only).
-- That the policies leave the operator, the plugin and the probes working.
+- That the network policies refuse a connection from another namespace. With the
+  policies in place, the operator, the plugin and the probes work (2026-12-14:
+  `Cluster` healthy, backups completed, pods Ready).
 - That the bootstrap is applied before the first request reaches a server process:
   gunicorn's first worker applies it at start-up, and the tunnel starts only after the
   release is ready; a second worker serving earlier is not excluded.
 - Upgrades of the chart and of PostgreSQL minor versions.
-- The access commands above: psql through `kubectl exec`, the port-forward through
-  SSH, `create_recovery_key` in the worker, the MFA menu path.
-- The first-login port-forward: that `kubectl port-forward` reaches the server
-  despite `default-deny-ingress`, and that authentik serves login on
-  `127.0.0.1:19000` although its base URL is the public hostname (it may redirect
-  there; then the check waits for the tunnel).
+- The access commands above: psql through `kubectl exec`, `create_recovery_key` in
+  the worker, the MFA menu path.
 - The security contexts of server and worker (`runAsNonRoot` as user 1000, no
   privilege escalation, no capabilities, `RuntimeDefault` seccomp) on the real pods;
   checked by rendering the chart only. Namespace `authentik` enforces Pod Security
