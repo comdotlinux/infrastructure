@@ -220,4 +220,4 @@ Each entry, its source and how to rotate it:
 
 ## License
 
-No license yet; all rights reserved.
+MIT; see [LICENSE](LICENSE).
