@@ -174,10 +174,13 @@ data "authentik_property_mapping_provider_scope" "oidc" {
 }
 
 resource "authentik_provider_oauth2" "oidc_demo" {
-  name               = local.demo_name
-  client_id          = local.demo_name
-  client_type        = "confidential"
-  client_secret      = data.kubernetes_secret_v1.oidc_demo.data["OIDC_CLIENT_SECRET"]
+  name          = local.demo_name
+  client_id     = local.demo_name
+  client_type   = "confidential"
+  client_secret = data.kubernetes_secret_v1.oidc_demo.data["OIDC_CLIENT_SECRET"]
+  # authentik 2026.11 allows no grant type unless listed (model default: empty
+  # list; token/base.py rejects others). Code flow only: the demo does no refresh.
+  grant_types        = ["authorization_code"]
   authorization_flow = data.authentik_flow.explicit_consent.id
   invalidation_flow  = data.authentik_flow.invalidation.id
   signing_key        = data.authentik_certificate_key_pair.signing.id
