@@ -140,7 +140,7 @@ stacks/oci/                           pipeline: VMs, network, quotas, budget (mi
 stacks/k3s/                           pipeline: k3s on arm-1 over SSH, containerd AppArmor profile (+ self-tests)
 stacks/platform/                      pipeline: cert-manager, CloudNativePG operator, Barman plugin (applied)
 stacks/authentik/                     pipeline: PostgreSQL 18 (CloudNativePG), backups, authentik, cloudflared (applied)
-stacks/identity/                      pipeline: Google source, footer link, OIDC demo app and its Deployment (built, not applied)
+stacks/identity/                      pipeline: Google source, footer link (corner ribbon), OIDC demo app and its Deployment (built, not applied)
 ```
 
 `bootstrap/` is applied once from the owner's laptop and is never run by the
