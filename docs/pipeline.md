@@ -52,7 +52,7 @@ version and SHA-256, the same version as on arm-1) into `$RUNNER_TEMP/bin`, copi
 puts that directory on `PATH`. A step `Project directory` reads the job's
 `.job.projectDir` (the project's `dir` in `digger.yml`) from the event file, drops a
 leading `./` and a trailing `/`, and gives it to the later steps as
-`steps.project.outputs.dir`; it fails if the spec has none. The steps below key on
+`steps.project.outputs.dir`; it fails if the spec has none or the value is not a plain `stacks/<name>` or `bootstrap/<name>` path. The break-glass guard runs when the directory is `stacks/oci` or the project is named `oci`. The steps below key on
 that directory, not on the project name.
 
 Secret scoping: only a `stacks/k3s` job's Digger step gets `TF_VAR_kube_hostname` and

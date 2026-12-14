@@ -113,13 +113,19 @@ jobs:
 
       # The job's project directory (spec .job.projectDir, the `dir` of digger.yml)
       # without a leading ./ or trailing /. The steps below key on it, not on the
-      # project name. Read from the event file, not from env; fails without it.
+      # project name. Read from the event file, not from env. Fails unless the
+      # result is a plain stacks/<name> or bootstrap/<name> path (also blocks
+      # newlines in the GITHUB_OUTPUT line).
       - name: Project directory
         id: project
         run: |
           dir=$(jq -er '.inputs.spec | fromjson | .job.projectDir | strings' "$GITHUB_EVENT_PATH")
           dir=${dir#./}
           dir=${dir%/}
+          if [[ ! $dir =~ ^(stacks|bootstrap)/[a-z0-9-]+$ ]]; then
+            echo "::error::unexpected projectDir in the Digger spec"
+            exit 1
+          fi
           echo "dir=$dir" >>"$GITHUB_OUTPUT"
 
       - name: OCI login (GitHub OIDC to session token)
@@ -135,7 +141,7 @@ jobs:
       # security list, whose plan would show its address in the public comment
       # (scripts/break-glass-guard.sh from the default branch; docs/ssh-access.md).
       - name: No break-glass rule on the security list (stacks/oci)
-        if: steps.project.outputs.dir == 'stacks/oci'
+        if: steps.project.outputs.dir == 'stacks/oci' || fromJSON(inputs.spec).job.projectName == 'oci'
         run: |
           if [[ ! -f .trusted/scripts/break-glass-guard.sh ]]; then
             echo "::error::scripts/break-glass-guard.sh is not on the default branch"
