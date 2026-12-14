@@ -31,7 +31,9 @@ test=authentik-db-restore-test
 policy=$test-ingress
 
 # k3s kubectl in the namespace on arm-1; stdin is passed through.
-k() { ssh -o ControlPath=none "$ARM1_SSH" "sudo -n k3s kubectl -n $ns $(printf '%q ' "$@")"; }
+pause=${RESTORE_TEST_PAUSE:-15} # seconds between retries; the test sets 0
+
+k() { ssh -o ControlPath=none "$ARM1_SSH" "sudo -n k3s kubectl -n $(printf '%q' "$ns") $(printf '%q ' "$@")"; }
 
 case ${1:-} in
   start)
@@ -95,27 +97,49 @@ EOF
     ;;
   check)
     [[ $# == 1 ]] || die "usage: $0 check"
+    found=$(k get cluster "$test" --ignore-not-found -o name) || die "could not read the clusters"
+    [[ -n $found ]] || { echo "FAIL: test cluster not found, run restore-test-start first"; exit 1; }
     if ! k wait "cluster/$test" --for=condition=Ready --timeout=1200s >/dev/null; then
       echo "FAIL: $test not Ready after 20 minutes (see: restore-test.sh status)"
       exit 1
     fi
-    # Counts and booleans only: no hash, secret, token or email leaves the database.
+    # The plugin restarts the instance once after Ready to drop its recovery sidecar:
+    # wait for the healthy phase (up to 10 more minutes), then retry the query.
+    phase=
+    for _ in $(seq 40); do
+      phase=$(k get cluster "$test" -o 'jsonpath={.status.phase}') || die "could not read $test"
+      [[ $phase == "Cluster in healthy state" ]] && break
+      sleep "$pause"
+    done
+    if [[ $phase != "Cluster in healthy state" ]]; then
+      echo "FAIL: $test phase is '$phase', not healthy (see: restore-test.sh status)"
+      exit 1
+    fi
+    # Counts, booleans and one timestamp only: no user, hash, secret, token or email
+    # leaves the database. The latest login shows how fresh the restored data is.
     sql="select
   (select count(*) from authentik_core_user where username = 'akadmin'),
   (select count(*) from authentik_core_user),
   (select count(*) from authentik_stages_authenticator_totp_totpdevice),
   pg_is_in_recovery(),
   (select timeline_id from pg_control_checkpoint()),
-  coalesce(pg_last_xact_replay_timestamp()::text, 'none')"
-    out=$(k exec "$test-1" -c postgres -- psql -d authentik -At -v ON_ERROR_STOP=1 -c "$sql") ||
-      { echo "FAIL: the read-only query failed"; exit 1; }
-    IFS='|' read -r akadmin users totp recovering timeline replayed <<<"$out"
+  coalesce((select max(last_login) from authentik_core_user)::text, 'none')"
+    out='' ok=''
+    for _ in 1 2 3 4 5; do
+      if out=$(k exec "$test-1" -c postgres -- psql -d authentik -At -v ON_ERROR_STOP=1 -c "$sql"); then
+        ok=1
+        break
+      fi
+      sleep "$pause"
+    done
+    [[ -n $ok ]] || { echo "FAIL: the read-only query failed 5 times"; exit 1; }
+    IFS='|' read -r akadmin users totp recovering timeline last_login <<<"$out"
     echo "akadmin users: $akadmin"
     echo "users: $users"
     echo "TOTP devices: $totp"
     echo "in recovery: $recovering"
     echo "timeline: $timeline"
-    echo "last replayed transaction: $replayed"
+    echo "latest login in the copy: $last_login"
     if [[ $akadmin == 1 && $users =~ ^[1-9][0-9]*$ && $totp =~ ^[1-9][0-9]*$ && $recovering == f ]]; then
       echo "PASS: restored database has akadmin, users and a TOTP device, and is promoted"
     else
@@ -130,11 +154,11 @@ EOF
     ;;
   clean)
     [[ $# == 1 || ($# == 2 && $2 == --yes) ]] || die "usage: $0 clean [--yes]"
-    targets=$(
-      k get cluster "$test" --ignore-not-found -o name
-      k get pvc -l "cnpg.io/cluster=$test" -o name
-      k get networkpolicy "$policy" --ignore-not-found -o name
-    ) || die "could not list the test resources"
+    # One call each: an SSH or API failure stops here instead of listing too little.
+    c=$(k get cluster "$test" --ignore-not-found -o name) || die "could not list the test cluster"
+    v=$(k get pvc -l "cnpg.io/cluster=$test" -o name) || die "could not list the test PVCs"
+    p=$(k get networkpolicy "$policy" --ignore-not-found -o name) || die "could not list the test policy"
+    targets=$(printf '%s\n' "$c" "$v" "$p")
     # Exactly the test names; anything else (authentik-db, authentik-backups) is refused.
     while IFS= read -r t; do
       [[ -z $t ]] && continue

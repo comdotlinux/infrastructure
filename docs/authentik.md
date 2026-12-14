@@ -502,7 +502,7 @@ copy with read-only SQL. The owner runs it from the laptop over the SSH session 
 
 ```sh
 just restore-test-start         # create the test cluster; refuses if it exists
-just restore-test-check         # wait up to 20 minutes for Ready, then PASS or FAIL
+just restore-test-check         # wait until healthy, then read-only checks: PASS or FAIL
 just restore-test-status        # the test cluster and its pods
 just restore-test-clean         # list what would be deleted
 just restore-test-clean --yes   # delete it
@@ -542,16 +542,22 @@ Why it is safe:
   deletes `authentik-db` or `authentik-backups`. The Secrets CloudNativePG made for
   the test cluster go with the `Cluster` (owner references).
 
-What `check` prints and what PASS means. One query as `postgres` over the local
-socket (`kubectl exec ... -c postgres -- psql -d authentik -At`) prints only counts
-and booleans, never a password hash, TOTP secret, token or email: the number of
-users named `akadmin`, the number of users, the number of TOTP devices, whether the
-copy is still in recovery, its timeline and the time of the last replayed
-transaction. PASS: the cluster became Ready within 20 minutes, exactly one `akadmin`,
-at least one user and one TOTP device, and the copy is promoted (not in recovery).
-That shows a base backup and its WAL in the bucket restore to a working database with
-the authentik data. It does not start authentik against the copy. Run `clean --yes`
-afterwards: the copy holds the same data as the live database.
+What `check` does and what PASS means. It stops at once if the test cluster does not
+exist. It waits up to 20 minutes for `Ready`, then up to 10 more for the phase
+`Cluster in healthy state`: after recovery the plugin restarts the instance once to
+drop its restore sidecar, so a query right after `Ready` can hit a terminating pod.
+The query then runs up to 5 times, 15 seconds apart. One query as `postgres` over the
+local socket (`kubectl exec ... -c postgres -- psql -d authentik -At`) prints only
+counts, booleans and one timestamp, never a user name, password hash, TOTP secret,
+token or email: the number of users named `akadmin`, the number of users, the number
+of TOTP devices, whether the copy is still in recovery, its timeline, and the latest
+`last_login` of any user in the copy. That timestamp shows how fresh the restored
+data is; it is printed only and is not part of PASS. PASS: the cluster became healthy,
+exactly one `akadmin`, at least one user and one TOTP device, and the copy is
+promoted (not in recovery). That shows a base backup and its WAL in the bucket
+restore to a working database with the authentik data. It does not start authentik
+against the copy. Run `clean --yes` afterwards: the copy holds the same data as the
+live database.
 
 ## Not yet tested
 

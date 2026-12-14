@@ -22,9 +22,13 @@ case "$*" in
   "get cluster authentik-db -o jsonpath={.spec.imageName}") printf '%s' "$FAKE_IMAGE" ;;
   "apply -f -") cat >"$LOG/manifest" ;;
   "wait cluster/authentik-db-restore-test --for=condition=Ready --timeout=1200s") [[ -z ${FAKE_WAIT_FAIL:-} ]] ;;
+  "get cluster authentik-db-restore-test -o jsonpath={.status.phase}") printf '%s' "${FAKE_PHASE-Cluster in healthy state}" ;;
   "exec authentik-db-restore-test-1 -c postgres -- psql -d authentik -At -v ON_ERROR_STOP=1 -c "*)
-    [[ -z ${FAKE_PSQL_FAIL:-} ]] && printf '%s\n' "$FAKE_PSQL" ;;
-  "get pvc -l cnpg.io/cluster=authentik-db-restore-test -o name") [[ -z ${FAKE_PVC:-} ]] || echo "$FAKE_PVC" ;;
+    # FAKE_PSQL_FAIL: how many calls fail first (the pod restarting).
+    echo x >>"$LOG/psql.calls"
+    (($(wc -l <"$LOG/psql.calls") > ${FAKE_PSQL_FAIL:-0})) && printf '%s\n' "$FAKE_PSQL" ;;
+  "get pvc -l cnpg.io/cluster=authentik-db-restore-test -o name") [[ -z ${FAKE_SSH_FAIL_PVC:-} ]] || exit 255
+    [[ -z ${FAKE_PVC:-} ]] || echo "$FAKE_PVC" ;;
   "get networkpolicy authentik-db-restore-test-ingress --ignore-not-found -o name") [[ -z ${FAKE_POLICY:-} ]] || echo "$FAKE_POLICY" ;;
   "get cluster authentik-db-restore-test --ignore-not-found") echo "NAME AGE" ;;
   "get pods -l cnpg.io/cluster=authentik-db-restore-test") echo "NAME READY" ;;
@@ -35,6 +39,7 @@ EOF
 chmod +x "$tmp/bin/ssh"
 
 export PATH="$tmp/bin:$PATH" LOG="$log" INFRA_CONFIG_DIR="$tmp/conf"
+export RESTORE_TEST_PAUSE=0
 export FAKE_IMAGE='ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:0123abcd'
 failures=0
 fail() { echo "FAIL $*"; failures=$((failures + 1)); }
@@ -73,13 +78,21 @@ FAKE_IMAGE='bad image; rm' run 1 "start refuses an odd imageName" start
 [[ ! -e $log/manifest ]] || fail "start applied with an odd imageName"
 
 # --- check ---
+export FAKE_TEST_CLUSTER=cluster.postgresql.cnpg.io/authentik-db-restore-test
 FAKE_PSQL='1|3|1|f|2|2026-12-14 03:00:00+00' run 0 "check passes" check
 grep -q '^PASS' <<<"$out" || fail "check: no PASS line"
 FAKE_PSQL='0|3|1|f|2|none' run 1 "check fails without akadmin" check
 FAKE_PSQL='1|3|0|f|2|none' run 1 "check fails without a TOTP device" check
 FAKE_PSQL='1|3|1|t|1|none' run 1 "check fails while in recovery" check
 FAKE_PSQL='' run 1 "check fails on empty output" check
-FAKE_PSQL_FAIL=1 run 1 "check fails when psql fails" check
+FAKE_PSQL='1|3|1|f|2|none' FAKE_PSQL_FAIL=2 run 0 "check retries while the pod restarts" check
+[[ $(wc -l <"$log/psql.calls") == 3 ]] || fail "check: expected 3 psql calls"
+FAKE_PSQL='1|3|1|f|2|none' FAKE_PSQL_FAIL=5 run 1 "check fails when psql fails 5 times" check
+[[ $(wc -l <"$log/psql.calls") == 5 ]] || fail "check: expected 5 psql calls"
+FAKE_PHASE='Setting up primary' run 1 "check fails when never healthy" check
+FAKE_TEST_CLUSTER='' run 1 "check without the test cluster" check
+grep -q 'test cluster not found, run restore-test-start first' <<<"$out" || fail "check: no not-found message"
+grep -q ' wait ' "$log/remote" 2>/dev/null && fail "check waited without a test cluster"
 FAKE_WAIT_FAIL=1 run 1 "check fails when not Ready" check
 grep -q '^FAIL' <<<"$out" || fail "check: no FAIL line when not Ready"
 
@@ -101,6 +114,8 @@ FAKE_PVC=persistentvolumeclaim/authentik-db-1 run 1 "clean refuses the live PVC"
 [[ ! -e $log/deleted ]] || fail "clean deleted after refusing"
 FAKE_TEST_CLUSTER=cluster.postgresql.cnpg.io/authentik-db run 1 "clean refuses the live cluster" clean --yes
 [[ ! -e $log/deleted ]] || fail "clean deleted the live cluster"
+FAKE_SSH_FAIL_PVC=1 run 1 "clean stops when a listing fails" clean --yes
+[[ ! -e $log/deleted ]] || fail "clean deleted after a failed listing"
 FAKE_TEST_CLUSTER='' FAKE_PVC='' FAKE_POLICY='' run 0 "clean with nothing left" clean --yes
 [[ ! -e $log/deleted ]] || fail "clean deleted with nothing left"
 
