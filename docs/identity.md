@@ -635,8 +635,8 @@ Any other change, any "destroy" or "must be replaced" is a stop. The role
 
 ## Buttons-only login page and admin login
 
-**Status: built, `tofu validate` only; nothing of it has run.** Stacked on the GitHub
-and Apple sources: their pull request merges and applies first.
+**Status: built, `tofu validate` only; nothing of it has run.** Apply it after the
+GitHub and Apple sources.
 
 The login page (`default-authentication-flow`) shows only the Apple, GitHub and
 Google buttons, full width, one per row, with their names. No username or password
