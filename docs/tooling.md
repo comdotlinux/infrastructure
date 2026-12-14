@@ -37,8 +37,10 @@ same tool (OpenTofu, gitleaks, actionlint, zizmor), the versions are identical;
 
 `micro1-deploy` (`bootstrap/micro-1/vm-env.sh deploy`) replaces the clone of this
 repository on micro-1. It refuses unless the local checkout is clean and its `HEAD`
-is `origin/main` after a fetch, then copies `compose.yml`, `install-policy.sh` and
-`access-policy.rego` into `~/infrastructure/bootstrap/micro-1/` on the VM, runs
+is `origin/main` after a fetch, and while none of the three files below is marked
+skip-worktree or assume-unchanged. It then sends `compose.yml`, `install-policy.sh` and
+`access-policy.rego` as they are in that commit (`git archive`, not the working tree)
+over SSH into `~/infrastructure/bootstrap/micro-1/` on the VM, runs
 `sudo docker compose --env-file secrets.env up -d --wait` (fails unless every
 container runs and postgres is healthy) and lists the services. `secrets.env` on the
 VM is never read or changed. The backend publishes no port, so there is no HTTP
@@ -51,8 +53,8 @@ against micro-1.
 ## CI
 
 The `justfile` job in `ci.yml` installs mise with `jdx/mise-action` (pinned by
-commit SHA, mise version pinned; it verifies the mise download against mise's signed
-checksums and adds `--locked` to `mise install` because `mise.lock` exists), then runs
+commit SHA, mise version and the SHA-256 of the mise binary pinned; it adds
+`--locked` to `mise install` because `mise.lock` exists), then runs
 `just test`. That includes `scripts/justfile.test.sh`: the justfile parses and is
 formatted (`just --fmt --check --unstable`), every recipe dry-runs, every script it
 names is a tracked executable, and the subcommands of each `vm-env.sh` and

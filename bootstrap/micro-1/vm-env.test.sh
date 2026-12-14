@@ -187,29 +187,28 @@ deploy() { # expected-exit name
   if [[ $want == "$got" ]]; then ok "$name: $(tail -n 1 "$tmp/out")"
   else fail "$name (exit $got): $(cat "$tmp/out")"; fi
 }
-cat >"$tmp/bin/scp" <<'EOF'
-#!/usr/bin/env bash
-echo "$*" >>"$LOG/scp.args"
-args=()
-while [[ $# -gt 0 ]]; do case $1 in -q) shift ;; -o) shift 2 ;; *) args+=("$1"); shift ;; esac; done
-dest=${args[-1]#*:}
-cp "${args[@]:0:${#args[@]}-1}" "$FAKE_VM/$dest"
-EOF
-chmod +x "$tmp/bin/scp"
+
+# What deploy must run on the VM, word for word; $0 is the directory.
+# shellcheck disable=SC2016 # the remote shell expands it
+deploy_remote='set -euo pipefail; mkdir -p "$HOME/$0"; cd "$HOME/$0"
+[[ -f secrets.env ]] || { echo "no secrets.env on the VM" >&2; exit 1; }
+tar -x -f - -C "$HOME/$0"
+sudo docker compose --env-file secrets.env up -d --wait --wait-timeout 180
+sudo docker compose --env-file secrets.env ps --format "table {{.Service}}\t{{.State}}\t{{.Status}}"'
 
 reset
 deploy 0 "deploy, clean checkout at origin/main"
-want="-q -o ControlPath=none $src/compose.yml $src/install-policy.sh $src/access-policy.rego user@vm.example.org:infrastructure/bootstrap/micro-1/"
-[[ $(<"$log/scp.args") == "$want" ]] || fail "deploy copied: $(<"$log/scp.args")"
+want="-o ControlPath=none user@vm.example.org bash -c $(printf '%q' "$deploy_remote") infrastructure/bootstrap/micro-1"
+[[ $(<"$log/ssh.args") == "$want" ]] || fail "deploy ssh call: $(<"$log/ssh.args")"
 copied=$(cd "$vm" && echo *)
 [[ $copied == "access-policy.rego compose.yml install-policy.sh secrets.env" ]] || fail "files on the VM: $copied"
-cmp -s "$src/compose.yml" "$vm/compose.yml" || fail "compose.yml differs on the VM"
+for f in compose.yml install-policy.sh access-policy.rego; do
+  cmp -s <(git -C "$tmp/repo" show "origin/main:bootstrap/micro-1/$f") "$vm/$f" ||
+    fail "$f on the VM is not the blob of origin/main"
+done
 [[ -x $vm/install-policy.sh ]] || fail "install-policy.sh not executable on the VM"
 want=$'docker compose --env-file secrets.env up -d --wait --wait-timeout 180\ndocker compose --env-file secrets.env ps --format table {{.Service}}\\t{{.State}}\\t{{.Status}}'
 [[ $(<"$log/sudo.args") == "$want" ]] || fail "deploy ran on the VM: $(<"$log/sudo.args")"
-[[ $(head -n 1 "$log/ssh.args") == "-o ControlPath=none user@vm.example.org mkdir -p infrastructure/bootstrap/micro-1" ]] ||
-  fail "first ssh call: $(head -n 1 "$log/ssh.args")"
-[[ $(wc -l <"$log/ssh.args") == 2 ]] || fail "deploy made $(wc -l <"$log/ssh.args") ssh calls, want 2"
 cmp -s "$tmp/before" "$vm/secrets.env" || fail "deploy changed secrets.env"
 grep -q 'POSTGRES_PASSWORD\|pg-pass' "$tmp/out" && fail "deploy printed a secret"
 
@@ -218,7 +217,6 @@ echo '# local edit' >>"$src/compose.yml"
 deploy 1 "deploy, uncommitted change refused"
 grep -q 'not clean' "$tmp/out" || fail "no reason for the refusal"
 unchanged "deploy, dirty"
-[[ ! -e $log/scp.args ]] || fail "deploy, dirty: scp was called"
 git -C "$tmp/repo" checkout -q -- .
 
 reset
@@ -228,10 +226,24 @@ unchanged "deploy, untracked"
 mkdir "$tmp/untracked.$n" && mv "$src/untracked" "$tmp/untracked.$n/"
 
 reset
+git -C "$tmp/repo" update-index --skip-worktree bootstrap/micro-1/compose.yml
+echo '# hidden edit' >>"$src/compose.yml"
+deploy 1 "deploy, skip-worktree refused"
+grep -q 'skip-worktree' "$tmp/out" || fail "no reason for the refusal"
+unchanged "deploy, skip-worktree"
+git -C "$tmp/repo" update-index --no-skip-worktree bootstrap/micro-1/compose.yml
+git -C "$tmp/repo" checkout -q -- .
+
+reset
+git -C "$tmp/repo" update-index --assume-unchanged bootstrap/micro-1/access-policy.rego
+deploy 1 "deploy, assume-unchanged refused"
+unchanged "deploy, assume-unchanged"
+git -C "$tmp/repo" update-index --no-assume-unchanged bootstrap/micro-1/access-policy.rego
+
+reset
 git -C "$tmp/repo" commit -q --allow-empty -m ahead
 deploy 1 "deploy, HEAD ahead of origin/main refused"
 grep -q 'is not origin/main' "$tmp/out" || fail "no reason for the refusal"
 unchanged "deploy, not at main"
-[[ ! -e $log/scp.args ]] || fail "deploy, not at main: scp was called"
 
 exit "$failures"

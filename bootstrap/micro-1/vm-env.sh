@@ -138,23 +138,29 @@ echo "organisation: $org"'
   deploy)
     # Only what the VM needs: compose.yml for the stack, install-policy.sh and
     # access-policy.rego for install-policy. compose.yml mounts no file; secrets.env
-    # stays on the VM and is never touched.
+    # stays on the VM and is never touched. The files come from the verified commit
+    # (git archive), not from the working tree.
+    files=(compose.yml install-policy.sh access-policy.rego)
     git -C "$here" fetch -q origin main || die "git fetch origin main failed"
     dirty=$(git -C "$here" status --porcelain) || die "not a git checkout: $here"
     [[ -z $dirty ]] || die "local checkout is not clean, commit or stash first:"$'\n'"$dirty"
+    # skip-worktree (S) or assume-unchanged (lower case) hide edits from git status
+    hidden=$(git -C "$here" ls-files -v -- "${files[@]}" | grep -v '^H ' || true)
+    [[ -z $hidden ]] || die "skip-worktree or assume-unchanged set, clear it first:"$'\n'"$hidden"
     head=$(git -C "$here" rev-parse HEAD)
     main=$(git -C "$here" rev-parse origin/main)
     [[ $head == "$main" ]] || die "HEAD ${head:0:12} is not origin/main ${main:0:12}"
+    # Runs on the VM: $0 directory, the tar archive of the files on stdin.
     # shellcheck disable=SC2016 # expanded by the remote shell
-    remote='set -euo pipefail; cd "$HOME/$0"
+    remote='set -euo pipefail; mkdir -p "$HOME/$0"; cd "$HOME/$0"
 [[ -f secrets.env ]] || { echo "no secrets.env on the VM" >&2; exit 1; }
-chmod 755 install-policy.sh
+tar -x -f - -C "$HOME/$0"
 sudo docker compose --env-file secrets.env up -d --wait --wait-timeout 180
 sudo docker compose --env-file secrets.env ps --format "table {{.Service}}\t{{.State}}\t{{.Status}}"'
-    ssh -o ControlPath=none "$MICRO1_SSH" mkdir -p "$remote_dir"
-    scp -q -o ControlPath=none "$here/compose.yml" "$here/install-policy.sh" \
-      "$here/access-policy.rego" "$MICRO1_SSH:$remote_dir/"
-    ssh -o ControlPath=none "$MICRO1_SSH" bash -c "$(printf '%q' "$remote")" "$remote_dir"
+    top=$(git -C "$here" rev-parse --show-toplevel)
+    prefix=$(git -C "$here" rev-parse --show-prefix)
+    git -C "$top" archive --format=tar "$main:${prefix%/}" "${files[@]}" |
+      ssh -o ControlPath=none "$MICRO1_SSH" bash -c "$(printf '%q' "$remote")" "$remote_dir"
     echo "deployed ${head:0:12} to micro-1, all services running or healthy"
     ;;
   *) die "usage: $0 init | copy-ui-password | prepare-app | set-app | install-policy | set-hostname | deploy" ;;
