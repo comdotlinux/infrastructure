@@ -48,7 +48,7 @@ check() { # expected-exit name
 
 FAKE_BODY=$(lists "$managed") check 0 "no break-glass rule"
 url=$(tail -n 1 "$LOG/curl.args")
-[[ $url == "https://iaas.test-region-1.oraclecloud.com/20160918/securityLists?compartmentId=ocid1.tenancy.oc1..test&displayName=Default%20Security%20List%20for%20primary" ]] ||
+[[ $url == "https://iaas.test-region-1.oraclecloud.com/20160918/securityLists?compartmentId=ocid1.tenancy.oc1..test&displayName=Default%20Security%20List%20for%20primary&lifecycleState=AVAILABLE" ]] ||
   fail "url: $url"
 ! grep -q 'tok.en-value' "$LOG/curl.args" || fail "token on the command line"
 date=$(sed -n 's/^Date: //p' "$LOG/curl.args")
@@ -71,6 +71,9 @@ FAKE_BODY='[]' check 1 "refuses no security list"
 FAKE_BODY="$(lists "$managed" | sed 's/^\[//;s/\]$//'),$(lists "$managed" | sed 's/^\[//;s/\]$//')" check 1 "refuses an answer that is not a list"
 FAKE_BODY="[$(lists "$managed" | sed 's/^\[//;s/\]$//'),$(lists "$managed" | sed 's/^\[//;s/\]$//')]" check 1 "refuses two security lists"
 FAKE_BODY='{"code": "NotAuthorizedOrNotFound", "message": "ocid1.securitylist.oc1..secret"}' FAKE_CODE=404 check 1 "refuses an HTTP error without printing the body"
+FAKE_BODY='[{"ingressSecurityRules": "198.51.100.7/32"}]' check 1 "refuses a malformed answer without printing it"
+FAKE_BODY='{"ingressSecurityRules": [{"source": "198.51.100.7/32"}]}' check 1 "refuses an object answer without printing it"
+FAKE_BODY='[{"ingressSecurityRules": [{"description": {"source": "198.51.100.7/32"}}]}]' check 0 "a rule with a non-string description is not a break-glass rule, nothing printed"
 FAKE_BODY='' FAKE_CURL_FAIL=1 check 1 "refuses a failed request"
 OCI_CONFIG_DIR="$tmp/none" check 1 "refuses without a session"
 OCI_TENANCY_OCID='x;y' check 1 "refuses a malformed tenancy"
