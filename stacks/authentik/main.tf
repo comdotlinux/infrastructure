@@ -202,8 +202,8 @@ resource "helm_release" "authentik" {
 
 # --- Public tunnel ------------------------------------------------------------------
 # Started after authentik is ready, so the login page is never served before the
-# bootstrap password hash has been read. With tunnel_enabled false (the first apply)
-# it has no replica: the owner checks setup through a port-forward first.
+# bootstrap password hash has been read. With tunnel_enabled false (as on the first
+# apply, before the owner checked setup through a port-forward) it has no replica.
 
 resource "kubernetes_manifest" "cloudflared" {
   manifest = {

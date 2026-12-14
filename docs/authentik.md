@@ -2,7 +2,9 @@
 
 `stacks/authentik` runs authentik in the k3s cluster on arm-1, on a CloudNativePG
 PostgreSQL 18 cluster with backups to Oracle Object Storage, and publishes its login
-page through a Cloudflare tunnel. Status: applied through Digger on a pull request (2026-12-14); the tunnel stays off (0 replicas) until checked; first login not yet done.
+page through a Cloudflare tunnel. Status: applied through Digger on a pull request
+(2026-12-14) with the tunnel off; checks and first login through a port-forward done
+(2026-12-14); a second pull request turns the tunnel on; outside checks not yet done.
 
 ## What it creates
 
@@ -15,7 +17,7 @@ All in the namespace `authentik`, through the Digger project `authentik`
 | `Cluster` `authentik-db`               | PostgreSQL 18, one instance, 5Gi `local-path`, no superuser Secret          |
 | `ScheduledBackup` `authentik-db-daily` | base backup at 03:00 every day, the first one at once                       |
 | Helm release `authentik`               | server and worker, one replica each, bundled PostgreSQL off                 |
-| `Deployment` `cloudflared`             | the `authentik` tunnel, `--post-quantum`; 0 replicas until `tunnel_enabled` |
+| `Deployment` `cloudflared`             | `authentik` tunnel, `--post-quantum`; 0 replicas if `tunnel_enabled` false  |
 | 3 `NetworkPolicy` objects              | ingress: default deny, server from cloudflared, database                    |
 
 Versions, newest stable on 2026-12-13:
@@ -218,10 +220,14 @@ error), the pods would be ready with the initial setup open.
    run ([bootstrap.md](bootstrap.md#steps-for-authentik-in-order)). The DNS record
    exists from then on; the hostname shows a Cloudflare error until cloudflared runs.
 2. The pull request for `stacks/authentik` is planned and applied through Digger with
-   `tunnel_enabled = false` (the default): the Deployment `cloudflared` has no
-   replica.
+   `tunnel_enabled = false` (then the default): the Deployment `cloudflared` has no
+   replica. Done 2026-12-14 (pull request #30).
 3. Check: the `Cluster` is healthy, `ContinuousArchiving` is true, the first `Backup`
    completed, objects are in the bucket, pods run, no Service other than `ClusterIP`.
+   Done 2026-12-14: `Cluster` healthy, `ContinuousArchiving` and `LastBackupSucceeded`
+   true, two backups completed with Barman backup IDs, no Service other than
+   `ClusterIP`. The bucket was not listed directly: its objects are inferred from
+   those completed `barman-cloud` backups.
 4. Through a port-forward, from the laptop only (both ends on loopback):
 
    ```sh
@@ -234,9 +240,11 @@ error), the pods would be ready with the initial setup open.
    must show the login page. Sign in as `akadmin` with the password typed into
    `vm-env.sh` and enrol the second factor
    ([After the first login](#authentik-login-and-recovery), step 1). If the setup
-   form appears, stop: do not open the tunnel.
+   form appears, stop: do not open the tunnel. Done 2026-12-14: initial-setup refused
+   with "Request has been denied." and a link to the root URL; `akadmin` logged in;
+   TOTP enrolled.
 5. A second pull request sets the default of `tunnel_enabled` to `true`; Digger plans
-   and applies it, cloudflared starts. Then the outside checks of
+   and applies it, cloudflared starts. That pull request is open; not yet applied. Then the outside checks of
    [After the first login](#authentik-login-and-recovery), step 2.
 
 The initial-setup flow is closed twice over in authentik 2026.11.0 source (its docs
