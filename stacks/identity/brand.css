@@ -1,6 +1,7 @@
 /* Flow pages (login): the footer link to /cdn-cgi/trace as a ribbon across the
-   top-right corner. Brand CSS reaches the whole UI, so every selector names the flow
-   footer ("flow-links", "site-footer"), which only flow pages render.
+   top-right corner, and the login buttons (end of file). Brand CSS reaches the whole
+   UI, so every selector names an element only flow pages render: the flow footer
+   ("flow-links", "site-footer") or the login sources ("login-sources").
    authentik escapes the HTML characters lower-than, greater-than and ampersand in
    brand CSS: no child combinator, no nesting, no "width greater than" media queries. */
 
@@ -75,4 +76,25 @@ ak-flow-executor::part(footer) {
   [name="flow-links"] a[href="/cdn-cgi/trace"]::before {
     font-size: 0.625rem;
   }
+}
+
+/* Login page: the Apple, GitHub and Google buttons one per row, full width, larger,
+   with their names (show_source_labels in main.tf). ak-stage-identification renders
+   them in its shadow root: fieldset "login-sources", buttons "source-button"
+   (web/src/flow/stages/identification). Brand CSS is adopted into that shadow root
+   after the stage's own styles, so these rules win at equal specificity. */
+fieldset[name="login-sources"] {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: var(--pf-global--spacer--md);
+}
+
+fieldset[name="login-sources"] .source-button {
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 3rem;
+  padding-block: var(--pf-global--spacer--sm);
+  border: 1px solid var(--pf-global--BorderColor--100);
+  font-size: var(--pf-global--FontSize--lg);
 }

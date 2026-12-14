@@ -1,6 +1,7 @@
-# Step 6 in authentik and the cluster: Google, GitHub and Apple sign-in for linked users, the footer
-# link to Cloudflare's connection check, and the OIDC demo application with its
-# Deployment in namespace oidc-demo. Details: docs/identity.md.
+# Step 6 in authentik and the cluster: Google, GitHub and Apple sign-in for linked users
+# (the only buttons on the login page), akadmin's own admin-login flow, the footer link
+# to Cloudflare's connection check, and the OIDC demo application with its Deployment
+# in namespace oidc-demo. Details: docs/identity.md.
 #
 # No secret and no identifier here or in variables: the authentik URL, the API token,
 # the Google client and the demo's client secret and hostname come from Secrets that
@@ -204,13 +205,21 @@ resource "authentik_source_oauth" "apple" {
   user_matching_mode  = "identifier"
 }
 
-# --- Login page: the source buttons ----------------------------------------------------
-# authentik's default identification stage, imported to add the sources. Every
-# other attribute is its live value (blueprint "Default - Authentication flow" sets
-# user_fields only; the rest are model defaults), so the plan must show sources as the
-# only change. The blueprint sets user_fields alone, so a re-apply keeps sources.
-# ci-identity has no delete permission on it; prevent_destroy stops a destroy plan
-# earlier.
+# --- Login page: the source buttons only ---------------------------------------------
+# authentik's default identification stage, imported to set the sources and to drop
+# the username field: the login page shows only the Apple, GitHub and Google buttons,
+# with their names (show_source_labels). With user_fields empty the page renders no
+# form, no password field and no "Forgot username or password?" link (no recovery or
+# enrollment flow is set). password_stage stays unset: the default flow asks for the
+# password in its own stage, which nothing reaches any more. pretend_user_exists is
+# off: with it on, a username posted to the API would pass this stage as an unsaved
+# user and reach that password stage without the password lockout (docs/identity.md).
+# akadmin signs in through the admin-login flow below. The default stage is changed
+# only after that flow is complete (depends_on).
+# Every other attribute is its live value (blueprint "Default - Authentication flow"
+# sets user_fields only; the rest are model defaults). A blueprint re-apply sets
+# user_fields back to email and username: check the login page after an upgrade.
+# prevent_destroy stops a destroy plan of authentik's default login stage.
 
 data "authentik_stage" "identification" {
   name = "default-authentication-identification"
@@ -222,18 +231,87 @@ import {
 }
 
 resource "authentik_stage_identification" "default" {
+  depends_on = [
+    authentik_flow_stage_binding.admin_login_identification,
+    authentik_flow_stage_binding.admin_login_mfa,
+    authentik_flow_stage_binding.admin_login_login,
+  ]
+
   name                      = "default-authentication-identification"
-  user_fields               = ["email", "username"]
+  user_fields               = []
   sources                   = [authentik_source_oauth.google.uuid, authentik_source_oauth.github.uuid, authentik_source_oauth.apple.uuid]
   case_insensitive_matching = true
   show_matched_user         = true
-  pretend_user_exists       = true
-  show_source_labels        = false
+  pretend_user_exists       = false
+  show_source_labels        = true
   enable_remember_me        = false
 
   lifecycle {
     prevent_destroy = true
   }
+}
+
+# --- Admin login flow -----------------------------------------------------------------
+# akadmin's own login page, /if/flow/admin-login/: username and password on one page,
+# then authentik's MFA validation (TOTP), then the login. Mirrors the bindings of
+# "Default - Authentication flow" (orders 10, 30, 100), with the password stage
+# embedded in the identification stage instead of bound at order 20. The password, MFA
+# and login stages are authentik's defaults, read and not changed.
+
+data "authentik_stage" "password" {
+  name = "default-authentication-password"
+}
+
+data "authentik_stage" "mfa_validation" {
+  name = "default-authentication-mfa-validation"
+}
+
+data "authentik_stage" "login" {
+  name = "default-authentication-login"
+}
+
+resource "authentik_flow" "admin_login" {
+  name           = "Admin login"
+  title          = "Admin login"
+  slug           = "admin-login"
+  designation    = "authentication"
+  authentication = "require_unauthenticated"
+
+  # akadmin's only password login: a destroy plan stops here.
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Username only, no sources. With a password stage set, an unknown username fails here
+# like a wrong password (pretend_user_exists applies only without one).
+resource "authentik_stage_identification" "admin_login" {
+  name                      = "admin-login-identification"
+  user_fields               = ["username"]
+  password_stage            = data.authentik_stage.password.id
+  case_insensitive_matching = true
+  show_matched_user         = true
+  pretend_user_exists       = true
+  show_source_labels        = false
+  enable_remember_me        = false
+}
+
+resource "authentik_flow_stage_binding" "admin_login_identification" {
+  target = authentik_flow.admin_login.uuid
+  stage  = authentik_stage_identification.admin_login.id
+  order  = 10
+}
+
+resource "authentik_flow_stage_binding" "admin_login_mfa" {
+  target = authentik_flow.admin_login.uuid
+  stage  = data.authentik_stage.mfa_validation.id
+  order  = 30
+}
+
+resource "authentik_flow_stage_binding" "admin_login_login" {
+  target = authentik_flow.admin_login.uuid
+  stage  = data.authentik_stage.login.id
+  order  = 100
 }
 
 # --- OIDC demo: provider, application, group --------------------------------------------
