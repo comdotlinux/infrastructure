@@ -3,9 +3,13 @@
    the top-right corner. Light by default, dark when authentik's theme is dark.
    Brand CSS reaches the whole UI, admin and user interface included, so every
    selector names an element only flow pages render: the flow executor
-   ("ak-flow-executor", its parts, ":host(ak-flow-card)",
-   ":host(ak-stage-identification)"), the flow footer ("flow-links", "site-footer")
-   or the login sources ("login-sources").
+   ("ak-flow-executor" and its parts), the identification stage
+   (":host(ak-stage-identification)"), the flow footer ("flow-links", "site-footer")
+   or the login sources ("login-sources"). Not ak-flow-card: the user interface
+   renders it too (Settings, Details tab). The flow card's spacing and title get
+   their values as custom properties set on ::part(main), which inherit into the
+   nested shadow roots; outside ak-flow-executor they are unset and authentik's own
+   values apply.
    authentik escapes the HTML characters lower-than, greater-than and ampersand in
    brand CSS: no child combinator, no nesting, no "width greater than" media queries.
 
@@ -17,7 +21,8 @@
      locale-select, footer;
    - variables: --ak-c-login--BackgroundColorOverlay,
      --ak-c-flow-executor__locale-select--Color, --ak-global--BackgroundContrastFilter,
-     --ak-c-login-sources-padding-inline;
+     --ak-c-login-sources-padding-inline, --pf-c-login__main-header--Padding*,
+     --pf-c-login__main-body--Padding* (declared on .pf-c-login, inherited);
    - the flow card footer's negative bottom margin (-2.25rem);
    - dark theme source icons come as white dark.svg files, so no icon filter here. */
 
@@ -86,6 +91,15 @@ ak-flow-executor::part(main) {
   --brand-login-button-hover-bg: #f1f5f9;
   --brand-login-button-hover-border: rgba(15, 23, 42, 0.4);
   --brand-login-focus: #0369a1;
+  --brand-title-align: center;
+  --brand-title-weight: 600;
+  /* authentik's flow card spacing: 3rem sides; here 2rem, the buttons fill the card. */
+  --pf-c-login__main-header--PaddingTop: 2rem;
+  --pf-c-login__main-header--PaddingRight: 2rem;
+  --pf-c-login__main-header--PaddingBottom: 0.5rem;
+  --pf-c-login__main-header--PaddingLeft: 2rem;
+  --pf-c-login__main-body--PaddingRight: 2rem;
+  --pf-c-login__main-body--PaddingLeft: 2rem;
   width: min(100%, 25rem);
   justify-self: center;
   border: 1px solid rgba(15, 23, 42, 0.08);
@@ -117,21 +131,11 @@ ak-flow-executor::part(branding) {
   display: none;
 }
 
-/* Brand CSS is also adopted into each shadow root; :host() keeps these to the flow. */
-
-:host(ak-flow-card) .pf-c-title {
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  text-align: center;
-}
-
-/* Tighter than authentik's 3rem sides; the buttons fill the card's width. */
-:host(ak-flow-card) .pf-c-login__main-header {
-  padding: 2rem 2rem 0.5rem;
-}
-
-:host(ak-flow-card) .pf-c-login__main-body {
-  padding-inline: 2rem;
+/* The card title. This selector also matches the user interface's settings card;
+   there the variables are unset and the fallbacks are authentik's own values. */
+.pf-c-login__main-header .pf-c-title.pf-m-3xl {
+  font-weight: var(--brand-title-weight, var(--pf-c-title--m-3xl--FontWeight));
+  text-align: var(--brand-title-align, start);
 }
 
 ak-flow-executor::part(challenge) {

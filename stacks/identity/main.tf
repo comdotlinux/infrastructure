@@ -263,7 +263,9 @@ resource "authentik_stage_identification" "default" {
 # Authentication flow" leaves unset. The plan must show title as the only change; any
 # other change means a live value differs from the default: stop and set it here.
 # A blueprint re-apply sets the title back: check the login page after an upgrade.
-# prevent_destroy: this is the login page.
+# prevent_destroy: this is the login page. It does not protect against removing this
+# block: a revert plans a destroy, and ci-identity holds delete_flow. Stop managing
+# the flow only with a removed block (destroy = false), see docs/identity.md.
 
 data "authentik_flow" "default_authentication" {
   slug = "default-authentication-flow"
@@ -288,6 +290,8 @@ resource "authentik_flow" "default_authentication" {
   denied_action      = "message_continue"
   compatibility_mode = false
   # Follows the brand background. The provider's default is the forest photo's path.
+  # The provider leaves "" out of the PUT: if the live background were not empty,
+  # copy it here; "" would not clear it.
   background = ""
 
   lifecycle {

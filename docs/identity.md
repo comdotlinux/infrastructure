@@ -435,7 +435,7 @@ How the CSS reaches the page (authentik 2026.11.0, checked on the live page):
 - `flow.css` paints the flow background on `body::before`, in a cascade layer, and
   only above 36.25rem width. The unlayered `body:has(ak-flow-executor)::before` rule
   wins at every width.
-- Below 36.25rem, `.pf-c-login::before` paints a page colour with `!important`; the
+- Below 36.25rem width or 27.5rem height, `.pf-c-login::before` paints a page colour with `!important`; the
   CSS sets its variable `--ak-c-login--BackgroundColorOverlay` to `transparent`
   through `ak-flow-executor::part(login)`.
 - The logo is the part `branding` of `ak-flow-executor`, hidden with
@@ -444,10 +444,16 @@ How the CSS reaches the page (authentik 2026.11.0, checked on the live page):
 - The language picker takes its colour from
   `--ak-c-flow-executor__locale-select--Color` and its drop-shadow from
   `--ak-global--BackgroundContrastFilter`, both set on `::part(locale-select)`.
-
 - The login buttons' side padding is the variable
   `--ak-c-login-sources-padding-inline`; the card footer's negative bottom margin
   is offset by the fieldset's bottom margin.
+- Scope: the user interface renders `ak-flow-card` too (Settings, Details tab), so no
+  rule names it. The card's padding (`--pf-c-login__main-header--Padding*`,
+  `--pf-c-login__main-body--Padding*`, declared on `.pf-c-login`) and the title's
+  alignment and weight (`--brand-title-align`, `--brand-title-weight`) are custom
+  properties set on `ak-flow-executor::part(main)`. They inherit into the nested
+  shadow roots of flow pages only; elsewhere the title rule falls back to
+  authentik's own values.
 
 These part names, variables and `body::before` are authentik internals: check the
 login page in both themes after every authentik upgrade. Without `backdrop-filter`
@@ -476,9 +482,11 @@ the title back to "Welcome to authentik!"; the next plan shows it. `prevent_dest
 is on: this is the login page. The role's global `view_flow` and `change_flow`
 cover it (no new permission).
 
-Rollback: a pull request with `title = "Welcome to authentik!"`. To stop managing
-the flow afterwards, a second pull request replaces the resource, its data source and
-its `import` block with this block; a plain revert fails on `prevent_destroy`:
+Never revert this pull request as is: a revert removes the resource block, so
+`prevent_destroy` no longer applies, the plan destroys the login flow, and the
+pipeline role can carry it out (global `delete_flow`). A title change is a normal
+pull request. The only way to stop managing the flow is one pull request that
+replaces the resource, its data source and its `import` block with this block:
 
 ```hcl
 removed {
@@ -885,7 +893,8 @@ stop.
    card; the corner ribbon as before; the gradient backdrop, no logo on the card.
 3. The `admin-login` page shows the ribbon and the same look.
 4. GitHub, Apple and Google sign-in for the linked non-admin user work as before.
-5. The admin and user interfaces look unchanged.
+5. The admin and user interfaces look unchanged, the user Settings, Details tab
+   included.
 
 ## Public plan comments
 
