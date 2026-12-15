@@ -788,12 +788,15 @@ pipeline uses the `ci-identity` token.
 
 ### Rollback of the login page
 
-Revert the pull request. The revert removes the `admin-login` resources from the code,
+This is the rollback of the buttons-only pull request (#48), not of the later login
+redesign: never revert that one as is (see the default flow's title above). Revert #48
+by hand, not with `git revert`: keep the `authentik_flow.default_authentication`
+resource and the redesign's brand CSS in place. The revert removes the `admin-login` resources from the code,
 so `prevent_destroy` no longer applies to them: the plan destroys the flow, its stage
 and its three bindings (the `delete_` permissions above), and changes the default
 identification stage back to `user_fields = ["email", "username"]`,
-`pretend_user_exists = true`, `show_source_labels = false`, and the brand CSS back
-to the ribbon alone. `akadmin` then signs in on the default login page again.
+`pretend_user_exists = true`, `show_source_labels = false`, and the login button
+rules in the brand CSS back to authentik's defaults. `akadmin` then signs in on the default login page again.
 
 ### How it works (authentik 2026.11.0 source)
 

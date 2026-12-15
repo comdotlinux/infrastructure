@@ -135,7 +135,7 @@ ak-flow-executor::part(branding) {
    there the variables are unset and the fallbacks are authentik's own values. */
 .pf-c-login__main-header .pf-c-title.pf-m-3xl {
   font-weight: var(--brand-title-weight, var(--pf-c-title--m-3xl--FontWeight));
-  text-align: var(--brand-title-align, start);
+  text-align: var(--brand-title-align, inherit);
 }
 
 ak-flow-executor::part(challenge) {
