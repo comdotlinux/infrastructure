@@ -253,6 +253,48 @@ resource "authentik_stage_identification" "default" {
   }
 }
 
+# --- Login page: the heading ----------------------------------------------------------
+# authentik's default login flow, imported to set its title, the heading on the login
+# card: "Welcome" instead of "Welcome to authentik!". The provider sends the flow in
+# one PUT, so every other attribute is its live value: name, slug, designation and
+# authentication from the data source; the rest are not in the data source and are
+# authentik 2026.11.0's model defaults (authentik/flows/models.py, Flow;
+# authentik/policies/models.py, policy_engine_mode), which the blueprint "Default -
+# Authentication flow" leaves unset. The plan must show title as the only change; any
+# other change means a live value differs from the default: stop and set it here.
+# A blueprint re-apply sets the title back: check the login page after an upgrade.
+# prevent_destroy: this is the login page.
+
+data "authentik_flow" "default_authentication" {
+  slug = "default-authentication-flow"
+}
+
+# The resource's ID is the slug; the data source's id is the flow's UUID.
+import {
+  to = authentik_flow.default_authentication
+  id = data.authentik_flow.default_authentication.slug
+}
+
+resource "authentik_flow" "default_authentication" {
+  title = "Welcome"
+
+  name           = data.authentik_flow.default_authentication.name
+  slug           = data.authentik_flow.default_authentication.slug
+  designation    = data.authentik_flow.default_authentication.designation
+  authentication = data.authentik_flow.default_authentication.authentication
+
+  layout             = "stacked"
+  policy_engine_mode = "any"
+  denied_action      = "message_continue"
+  compatibility_mode = false
+  # Follows the brand background. The provider's default is the forest photo's path.
+  background = ""
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 # --- Admin login flow -----------------------------------------------------------------
 # akadmin's own login page, /if/flow/admin-login/: username and password on one page,
 # then authentik's MFA validation (TOTP), then the login. Mirrors the bindings of
