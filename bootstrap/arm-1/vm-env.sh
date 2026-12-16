@@ -25,12 +25,15 @@
 #                                                  and the Apple Services ID, Team ID, Key ID
 #                                                  and .p8 file path; Vault copies, then the
 #                                                  Secrets authentik-github and authentik-apple
+#        bootstrap/arm-1/vm-env.sh turnstile-secrets  the Turnstile widget's site key and
+#                                                  secret from this stack's state; Vault
+#                                                  copies, then the Secret authentik-turnstile
 #        bootstrap/arm-1/vm-env.sh check           Secrets against their Vault copies,
 #                                                  by hash: match or mismatch per name
 #        bootstrap/arm-1/vm-env.sh status          service, CI key, sshd user limits,
 #                                                  names of the authentik Secrets
 #
-# authentik-secrets, restore-secrets, identity-secrets, identity-sources-secrets and check use the owner's OCI CLI session
+# authentik-secrets, restore-secrets, identity-secrets, identity-sources-secrets, turnstile-secrets and check use the owner's OCI CLI session
 # (~/.local/bin/oci, profile DEFAULT, `oci session authenticate`) for the Oracle Vault
 # from bootstrap/state.
 #
@@ -102,12 +105,17 @@ authentik-apple-client-id authentik authentik-apple Opaque client_id typed
 authentik-apple-team-id authentik authentik-apple Opaque team_id typed
 authentik-apple-key-id authentik authentik-apple Opaque key_id typed
 authentik-apple-private-key authentik authentik-apple Opaque private_key typed'
+# The Cloudflare Turnstile widget of authentik.tf (turnstile-secrets), read by
+# stacks/identity for its captcha stage. Each Vault name is its output name with "_".
+turnstile_items='authentik-turnstile-site-key authentik authentik-turnstile Opaque site_key state
+authentik-turnstile-secret-key authentik authentik-turnstile Opaque secret_key state'
 declare -A ns_of secret_of type_of key_of source_of made_by
 item() { ns_of[$1]=$2 secret_of[$1]=$3 type_of[$1]=$4 key_of[$1]=$5 source_of[$1]=$6; }
-names=() identity_names=() sources_names=()
+names=() identity_names=() sources_names=() turnstile_names=()
 while read -r -a f; do names+=("${f[0]}") && item "${f[@]}"; done <<<"$vault_items"
 while read -r -a f; do identity_names+=("${f[0]}") && item "${f[@]}" && made_by[${f[0]}]=identity-secrets; done <<<"$identity_items"
 while read -r -a f; do sources_names+=("${f[0]}") && item "${f[@]}" && made_by[${f[0]}]=identity-sources-secrets; done <<<"$sources_items"
+while read -r -a f; do turnstile_names+=("${f[0]}") && item "${f[@]}" && made_by[${f[0]}]=turnstile-secrets; done <<<"$turnstile_items"
 admin_pw=authentik-admin-password
 
 # The owner's OCI CLI with the session from `oci session authenticate`.
@@ -184,6 +192,9 @@ valid() {
     authentik-apple-private-key)
       [[ $2 == "-----BEGIN PRIVATE KEY-----"$'\n'*$'\n'"-----END PRIVATE KEY-----" ]] ||
         die "$1 is not the PEM text of a .p8 file (value not shown)"
+      ;;
+    authentik-turnstile-site-key | authentik-turnstile-secret-key)
+      [[ $2 =~ ^[0-9]x[A-Za-z0-9_-]+$ ]] || die "$1 is not a Turnstile key like 0x4AAA... (value not shown)"
       ;;
   esac
 }
@@ -521,6 +532,20 @@ print("pbkdf2_sha256$1000000$" + salt + "$" + digest)')
     for name in "${sources_names[@]}"; do vault_put "$name" "${val[$name]}"; done
     vm_write "${sources_names[@]}" | remote "$write_script"
     ;;
+  turnstile-secrets)
+    # The Turnstile widget's site key and secret, read from this stack's state on every
+    # run (a new secret becomes a new Vault version). Vault copies first, then the Secret
+    # authentik/authentik-turnstile. Nothing typed, nothing restarted.
+    vault_open
+    declare -A val
+    for name in "${turnstile_names[@]}"; do
+      val[$name]=$("$run" output -raw "${name//-/_}") || die "no ${name//-/_} in bootstrap/arm-1: apply it first"
+      valid "$name" "${val[$name]}"
+    done
+    vm_write "${turnstile_names[@]}" | remote "$write_script" check-only
+    for name in "${turnstile_names[@]}"; do vault_put "$name" "${val[$name]}"; done
+    vm_write "${turnstile_names[@]}" | remote "$write_script"
+    ;;
   restore-secrets)
     # Rebuild: every value from its Vault copy, nothing from OpenTofu state, no password.
     vault_open
@@ -545,14 +570,14 @@ print("pbkdf2_sha256$1000000$" + salt + "$" + digest)')
     echo "$ns/$name $key missing"
   fi
 done'
-    hashes=$(for name in "${names[@]}" "${identity_names[@]}" "${sources_names[@]}"; do
+    hashes=$(for name in "${names[@]}" "${identity_names[@]}" "${sources_names[@]}" "${turnstile_names[@]}"; do
       echo "${ns_of[$name]} ${secret_of[$name]} ${key_of[$name]}"
     done | remote "$script")
     bad=0
-    for name in "${names[@]}" "${identity_names[@]}" "${sources_names[@]}"; do
+    for name in "${names[@]}" "${identity_names[@]}" "${sources_names[@]}" "${turnstile_names[@]}"; do
       vm=$(awk -v s="${ns_of[$name]}/${secret_of[$name]}" -v k="${key_of[$name]}" '$1 == s && $2 == k { print $3 }' <<<"$hashes")
       if [[ -n ${made_by[$name]:-} && -z $(vault_id "$name") && $vm == missing ]]; then
-        # Before the first identity-secrets or identity-sources-secrets run: not an error.
+        # Before the first run of the subcommand that makes it: not an error.
         echo "$name: not yet made (${made_by[$name]})"
         continue
       elif [[ -z $(vault_id "$name") ]]; then
@@ -616,5 +641,5 @@ echo "sshd user limits:"; sshd -T 2>/dev/null | grep -iE "^(allowusers|allowgrou
 echo "Secrets in namespace authentik (names only):"; k3s kubectl -n authentik get secrets -o name 2>/dev/null || echo "  none"'
     remote "$script" "$ci_user" "$marker"
     ;;
-  *) die "usage: $0 cloudflared | ci-user | remove-ci-key | authentik-secrets | identity-secrets | identity-sources-secrets | restore-secrets | check | status" ;;
+  *) die "usage: $0 cloudflared | ci-user | remove-ci-key | authentik-secrets | identity-secrets | identity-sources-secrets | turnstile-secrets | restore-secrets | check | status" ;;
 esac

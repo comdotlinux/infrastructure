@@ -149,6 +149,10 @@ ak-flow-executor::part(challenge) {
 
 @media (max-width: 36.25rem) {
   ak-flow-executor::part(main) {
+    /* The Turnstile widget (captcha stage, size flexible) is at least 300px wide: with
+       2rem body padding it would overflow the card on 375px-wide phones. */
+    --pf-c-login__main-body--PaddingRight: 1rem;
+    --pf-c-login__main-body--PaddingLeft: 1rem;
     width: auto;
     margin: 3.5rem 0.75rem 0;
   }

@@ -1,7 +1,7 @@
 # Step 6 in authentik and the cluster: Google, GitHub and Apple sign-in for linked users
-# (the only buttons on the login page), akadmin's own admin-login flow, the footer link
-# to Cloudflare's connection check, and the OIDC demo application with its Deployment
-# in namespace oidc-demo. Details: docs/identity.md.
+# (the only buttons on the login page), akadmin's own admin-login flow, Cloudflare
+# Turnstile before both, the footer link to Cloudflare's connection check, and the OIDC
+# demo application with its Deployment in namespace oidc-demo. Details: docs/identity.md.
 #
 # No secret and no identifier here or in variables: the authentik URL, the API token,
 # the Google client and the demo's client secret and hostname come from Secrets that
@@ -50,6 +50,14 @@ data "kubernetes_secret_v1" "github" {
 data "kubernetes_secret_v1" "apple" {
   metadata {
     name      = "authentik-apple"
+    namespace = "authentik"
+  }
+}
+
+# site_key and secret_key of the Turnstile widget in bootstrap/arm-1 (authentik.tf).
+data "kubernetes_secret_v1" "turnstile" {
+  metadata {
+    name      = "authentik-turnstile"
     namespace = "authentik"
   }
 }
@@ -380,6 +388,53 @@ resource "authentik_flow_stage_binding" "admin_login_login" {
   target = authentik_flow.admin_login.uuid
   stage  = data.authentik_stage.login.id
   order  = 100
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# --- Turnstile before login -----------------------------------------------------------
+# One captcha stage with the Cloudflare Turnstile widget, bound before the identification
+# stage of both login flows: a browser sees the Apple, GitHub and Google buttons, or the
+# admin-login form, only after Turnstile passed. A stage of its own, not the
+# identification stage's captcha_stage, which runs only on submit, after the buttons
+# are shown. Values from authentik 2026.11.0's captcha docs for Turnstile: interactive
+# for a Managed widget (otherwise the widget is rendered 0x0 and a checkbox challenge
+# cannot be clicked); Turnstile's siteverify sends no score, so the score thresholds
+# keep their defaults and are not used. No button: authentik submits the token when
+# Turnstile calls back.
+# Order 5: the default flow's identification stage is bound at 10 (blueprint "Default -
+# Authentication flow"; the provider has no binding data source to read it).
+# prevent_destroy on the stage and both bindings; rollback in docs/identity.md.
+
+resource "authentik_stage_captcha" "turnstile" {
+  name        = "turnstile"
+  public_key  = data.kubernetes_secret_v1.turnstile.data["site_key"]
+  private_key = data.kubernetes_secret_v1.turnstile.data["secret_key"]
+  js_url      = "https://challenges.cloudflare.com/turnstile/v0/api.js"
+  api_url     = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+  interactive = true
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "authentik_flow_stage_binding" "default_turnstile" {
+  target = authentik_flow.default_authentication.uuid
+  stage  = authentik_stage_captcha.turnstile.id
+  order  = 5
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "authentik_flow_stage_binding" "admin_login_turnstile" {
+  target = authentik_flow.admin_login.uuid
+  stage  = authentik_stage_captcha.turnstile.id
+  order  = 5
 
   lifecycle {
     prevent_destroy = true

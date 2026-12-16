@@ -33,6 +33,8 @@ cat >"$tmp/run.sh" <<'EOF'
 echo "$*" >>"$LOG/run.args"
 [[ "$*" == "output -raw tunnel_token" ]] && printf '%s' "$FAKE_TOKEN"
 [[ "$*" == "output -raw authentik_tunnel_token" ]] && printf '%s' "$FAKE_AK_TOKEN"
+[[ "$*" == "output -raw authentik_turnstile_site_key" ]] && printf '%s' "${FAKE_TS_SITE_KEY:-}"
+[[ "$*" == "output -raw authentik_turnstile_secret_key" ]] && printf '%s' "${FAKE_TS_SECRET:-}"
 exit 0
 EOF
 # bootstrap/state/run.sh: the backup bucket's S3 values and the vault.
@@ -453,6 +455,8 @@ grep -qx 'authentik-admin-password: Vault only; matches the bootstrap hash' "$tm
 [[ $(grep -c ': not yet made (identity-secrets)$' "$tmp/out") == 5 ]] || fail "check: step 6 values not reported as not yet made"
 [[ $(grep -c ': not yet made (identity-sources-secrets)$' "$tmp/out") == 6 ]] ||
   fail "check: GitHub and Apple values not reported as not yet made"
+[[ $(grep -c ': not yet made (turnstile-secrets)$' "$tmp/out") == 2 ]] ||
+  fail "check: Turnstile values not reported as not yet made"
 grep -qE '[0-9a-f]{64}' "$tmp/out" && fail "check printed a hash"
 no_secret_value "check"
 # The owner changed the akadmin password in authentik and wrote a new Vault version.
@@ -790,6 +794,64 @@ p8_accepted "CRLF .p8 file" "$tmp/crlf.p8"
 p8_accepted "path with ~" "~/AuthKey.p8"
 p8_accepted "path in double quotes" "\"$tmp/AuthKey.p8\""
 p8_accepted "path in single quotes with spaces" "  '$tmp/AuthKey.p8'  "
+
+# turnstile-secrets: the widget's site key and secret from bootstrap/arm-1 state; Vault
+# copies first, then the Secret authentik-turnstile. Nothing typed.
+ts_site=0x4AAAAAAAfakesitekey01 ts_secret=0x4AAAAAAAfake-turnstile-secret-0123456789
+turnstile_items=$(sed -n "/^turnstile_items='/,/'\$/p" "$here/vm-env.sh" | sed "s/^turnstile_items='//; s/'\$//")
+[[ $(grep -c . <<<"$turnstile_items") == 2 ]] || fail "expected 2 turnstile items, got: $turnstile_items"
+no_turnstile_secret() { # name [value]: no Turnstile secret, plain or base64, in an argument list or the output
+  local v w
+  for v in "$ts_secret" "${2:-}"; do
+    [[ -n $v ]] || continue
+    for w in "$v" "$(printf '%s' "$v" | base64 -w0)"; do
+      grep -qF -- "$w" "$log"/*.args && fail "$1: the Turnstile secret appeared in an argument list"
+      grep -qF -- "$w" "$tmp/out" && fail "$1: the Turnstile secret was printed"
+    done
+  done
+  return 0
+}
+
+reset
+new_vault
+check 1 "turnstile-secrets, widget not applied" turnstile-secrets </dev/null
+grep -q 'no value for authentik-turnstile-site-key' "$tmp/out" || fail "turnstile-secrets: missing value not named"
+nothing_written "turnstile-secrets without the widget"
+
+FAKE_TS_SITE_KEY=$ts_site FAKE_TS_SECRET='not a key' check 1 "turnstile-secrets, bad secret" turnstile-secrets </dev/null
+grep -qF 'authentik-turnstile-secret-key is not a Turnstile key' "$tmp/out" || fail "bad Turnstile secret: no reason given"
+grep -qF 'not a key' "$tmp/out" && fail "bad Turnstile secret: the value was printed"
+nothing_written "turnstile-secrets, bad secret"
+
+export FAKE_TS_SITE_KEY=$ts_site FAKE_TS_SECRET=$ts_secret
+check 0 "turnstile-secrets" turnstile-secrets </dev/null
+[[ $(value authentik-turnstile site_key) == "$ts_site" && $(value authentik-turnstile secret_key) == "$ts_secret" ]] ||
+  fail "authentik-turnstile Secret wrong"
+while read -r name ns secret _ key _; do
+  [[ $(versions "$name") == 1 ]] || fail "Vault $name: not exactly one version"
+  [[ $(vault "$name") == "$(value "$secret" "$key" "$ns")" ]] || fail "turnstile-secrets: $secret/$key differs from Vault $name"
+  [[ $(<"$FAKE_VAULT/$name/description") == "$secret/$key in namespace $ns on arm-1, bootstrap/arm-1/vm-env.sh" ]] ||
+    fail "Vault $name: description wrong"
+done <<<"$turnstile_items"
+[[ $(ls "$root/k8s/authentik/secret") == authentik-turnstile ]] || fail "turnstile-secrets wrote other Secrets"
+grep -q 'rollout restart' "$log/k3s.args" && fail "turnstile-secrets restarted cloudflared"
+no_turnstile_secret "turnstile-secrets"
+
+check 0 "turnstile-secrets again, unchanged" turnstile-secrets </dev/null
+[[ $(versions authentik-turnstile-secret-key) == 1 ]] || fail "turnstile-secrets: a new Vault version without a change"
+
+FAKE_TS_SECRET=$ts_secret-rotated check 0 "turnstile-secrets, rotated secret" turnstile-secrets </dev/null
+[[ $(versions authentik-turnstile-secret-key) == 2 && $(value authentik-turnstile secret_key) == "$ts_secret-rotated" ]] ||
+  fail "rotated Turnstile secret is not a second Vault version and the Secret"
+[[ $(versions authentik-turnstile-site-key) == 1 ]] || fail "site key: a new Vault version without a change"
+no_turnstile_secret "turnstile-secrets, rotated" "$ts_secret-rotated"
+
+# This vault holds only the Turnstile values: check exits 1 for the authentik-secrets lines.
+FAKE_TS_SECRET=$ts_secret-rotated check 1 "check, Turnstile values match" check
+[[ $(grep -c '^authentik-turnstile-.*: match$' "$tmp/out") == 2 ]] || fail "check: not 2 Turnstile matches: $(cat "$tmp/out")"
+grep -qE '[0-9a-f]{64}' "$tmp/out" && fail "check printed a hash"
+no_turnstile_secret "check, Turnstile" "$ts_secret-rotated"
+unset FAKE_TS_SITE_KEY FAKE_TS_SECRET
 
 check 1 "unknown subcommand" install
 
