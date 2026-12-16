@@ -24,7 +24,12 @@ buttons-only login page and `akadmin`'s `admin-login` flow).
 - A footer link on every flow page, "Post-quantum check: connection key exchange", to
   `/cdn-cgi/trace` ([authentik.md](authentik.md#post-quantum)), shown as a ribbon
   across the top-right corner by the default brand's custom CSS
-  ([Default brand](#default-brand-the-corner-ribbon)).
+  ([Default brand](#default-brand-login-look-and-corner-ribbon)).
+- The same custom CSS gives every flow page a calm look: a CSS gradient backdrop
+  instead of the forest photo, a frosted card without the authentik logo, and large
+  rounded buttons. The login card's heading is "Welcome", the flow's title
+  ([The login flow's title](#the-login-flows-title)). Light or dark follows the user's theme setting in authentik, else
+  the browser's colour scheme.
 - The OIDC demo application `ghcr.io/beryju/oidc-test-client:2.7.1` in namespace
   `oidc-demo` (Service port 9009), an OAuth2 provider and application in authentik,
   open to the group `oidc-demo-users` only.
@@ -117,7 +122,7 @@ As `akadmin` in the admin interface (password and TOTP).
    | `authentik_policies.change_policybinding`                    | the group's binding to the application               |
    | `authentik_policies.delete_policybinding`                    | the group's binding to the application               |
    | `authentik_policies.view_policybinding`                      | the group's binding to the application               |
-   | `authentik_flows.view_flow`                                  | flow look-ups by slug (authorization, invalidation)  |
+   | `authentik_flows.view_flow`                                  | flow look-ups by slug; the default login flow import |
    | `authentik_flows.view_stage`                                 | the stage look-up by name for the import             |
    | `authentik_stages_identification.view_identificationstage`   | the imported `default-authentication-identification` |
    | `authentik_stages_identification.change_identificationstage` | adding the sources to it                             |
@@ -127,7 +132,7 @@ As `akadmin` in the admin interface (password and TOTP).
    | `authentik_brands.view_brand`                                | the default brand look-up and import                 |
    | `authentik_brands.change_brand`                              | the brand's custom CSS (the corner ribbon)           |
    | `authentik_flows.add_flow`                                   | the `admin-login` flow                               |
-   | `authentik_flows.change_flow`                                | the `admin-login` flow                               |
+   | `authentik_flows.change_flow`                                | `admin-login`; the default login flow's title        |
    | `authentik_flows.delete_flow`                                | the `admin-login` flow (rollback)                    |
    | `authentik_flows.add_flowstagebinding`                       | the three bindings of `admin-login`                  |
    | `authentik_flows.change_flowstagebinding`                    | the three bindings of `admin-login`                  |
@@ -150,7 +155,7 @@ As `akadmin` in the admin interface (password and TOTP).
    view permission on the base model. If the role was created before, add it.
 
    `authentik_brands.view_brand` and `change_brand` were added with the corner
-   ribbon ([Default brand](#default-brand-the-corner-ribbon)). If the role was
+   ribbon ([Default brand](#default-brand-login-look-and-corner-ribbon)). If the role was
    created before, add both before that plan. `change_brand` reaches every brand
    attribute: title, logo, flows and the custom CSS of every brand. Not granted:
    `delete_brand`.
@@ -339,9 +344,12 @@ Not yet seen either way.
   `authentik_stage` data sources and not changed.
 - `authentik_system_settings.this`: **imported**, see
   [System settings](#system-settings).
+- `authentik_flow.default_authentication`: **imported**, authentik's login flow
+  (`default-authentication-flow`), with `title = "Welcome"`; see
+  [The login flow's title](#the-login-flows-title). `prevent_destroy` is on.
 - `authentik_brand.default`: **imported**, authentik's default brand
   (`authentik-default`), with custom CSS from `stacks/identity/brand.css`; see
-  [Default brand](#default-brand-the-corner-ribbon). `prevent_destroy` is on, and the
+  [Default brand](#default-brand-login-look-and-corner-ribbon). `prevent_destroy` is on, and the
   role has no delete permission.
 - `authentik_provider_oauth2.oidc_demo`: client ID `oidc-demo`, confidential, client
   secret from the Secret, explicit consent flow, invalidation flow
@@ -399,7 +407,97 @@ the "web and email addresses" limit is the admin form's) and the flow page rende
 the href unchanged, so the link stays on the authentik hostname, where Cloudflare
 answers it. No hostname in the code.
 
-### Default brand: the corner ribbon
+### Default brand: login look and corner ribbon
+
+Every flow page (the login page, `admin-login`, consent and error pages) gets its
+look from the default brand's custom CSS, CSS only, no images and no web fonts:
+
+- The forest photo is replaced by a blue and teal gradient with a faint dot grid:
+  pale in the light theme, navy in the dark theme.
+- The card is 25rem wide with 2rem padding, rounded and frosted (translucent with a
+  blur), without the authentik logo; "Powered by authentik" stays in the footer.
+- The Apple, GitHub and Google buttons: full width, 3.25rem high, rounded, bold
+  labels; white with dark text in the light theme, dark slate with light text in the
+  dark theme. Hover lifts the button and darkens its border; keyboard focus shows a
+  3px ring (`#0369a1` light, `#7dd3fc` dark). authentik itself swaps the Apple and
+  GitHub icons for white ones in the dark theme.
+- The language picker and footer text are dark slate on the light backdrop and light
+  on the dark one, without authentik's drop-shadow.
+
+Theme: authentik resolves the user's theme setting, else `prefers-color-scheme`,
+into `data-theme="light"` or `"dark"` on the `html` element. The CSS keys on
+`html[data-theme="dark"]` in the document. The button colours sit in custom
+properties on the card (`ak-flow-executor::part(main)`); they inherit into the
+identification stage's shadow root, where the button rules read them.
+
+How the CSS reaches the page (authentik 2026.11.0, checked on the live page):
+
+- `flow.css` paints the flow background on `body::before`, in a cascade layer, and
+  only above 36.25rem width. The unlayered `body:has(ak-flow-executor)::before` rule
+  wins at every width.
+- Below 36.25rem width or 27.5rem height, `.pf-c-login::before` paints a page colour with `!important`; the
+  CSS sets its variable `--ak-c-login--BackgroundColorOverlay` to `transparent`
+  through `ak-flow-executor::part(login)`.
+- The logo is the part `branding` of `ak-flow-executor`, hidden with
+  `display: none`. The admin and user interfaces do not render `ak-flow-executor`, so
+  their logos stay.
+- The language picker takes its colour from
+  `--ak-c-flow-executor__locale-select--Color` and its drop-shadow from
+  `--ak-global--BackgroundContrastFilter`, both set on `::part(locale-select)`.
+- The login buttons' side padding is the variable
+  `--ak-c-login-sources-padding-inline`; the card footer's negative bottom margin
+  is offset by the fieldset's bottom margin.
+- Scope: the user interface renders `ak-flow-card` too (Settings, Details tab), so no
+  rule names it. The card's padding (`--pf-c-login__main-header--Padding*`,
+  `--pf-c-login__main-body--Padding*`, declared on `.pf-c-login`) and the title's
+  alignment and weight (`--brand-title-align`, `--brand-title-weight`) are custom
+  properties set on `ak-flow-executor::part(main)`. They inherit into the nested
+  shadow roots of flow pages only; elsewhere the title rule falls back to
+  authentik's own values.
+
+These part names, variables and `body::before` are authentik internals: check the
+login page in both themes after every authentik upgrade. Without `backdrop-filter`
+the card is plain translucent.
+
+### The login flow's title
+
+The heading on the login card is the title of `default-authentication-flow`.
+`stacks/identity` imports the flow (`authentik_flow.default_authentication`) and sets
+`title = "Welcome"` instead of authentik's "Welcome to authentik!". The provider
+sends the flow in one PUT, so every other attribute keeps its live value:
+
+- `name`, `slug`, `designation`, `authentication`: from the `authentik_flow` data
+  source.
+- `layout = "stacked"`, `policy_engine_mode = "any"`,
+  `denied_action = "message_continue"`, `compatibility_mode = false`,
+  `background = ""`: not in the data source; authentik 2026.11.0's model defaults
+  (`authentik/flows/models.py`, `authentik/policies/models.py`), which the blueprint
+  "Default - Authentication flow" does not set. The provider's own defaults differ
+  for `compatibility_mode` (true) and `background` (the photo's path).
+
+The plan must show one import and `title` as its only change. Any other change means
+a live value differs from the default (changed in the admin interface): set that
+value in `main.tf` before the apply. A blueprint re-apply (authentik upgrade) sets
+the title back to "Welcome to authentik!"; the next plan shows it. `prevent_destroy`
+is on: this is the login page. The role's global `view_flow` and `change_flow`
+cover it (no new permission).
+
+Never revert this pull request as is: a revert removes the resource block, so
+`prevent_destroy` no longer applies, the plan destroys the login flow, and the
+pipeline role can carry it out (global `delete_flow`). A title change is a normal
+pull request. The only way to stop managing the flow is one pull request that
+replaces the resource, its data source and its `import` block with this block:
+
+```hcl
+removed {
+  from = authentik_flow.default_authentication
+  lifecycle {
+    destroy = false
+  }
+}
+```
+
+### The corner ribbon
 
 On the login page (every flow page) the footer link shows as a green ribbon across
 the top-right corner of the window, with the label "Post-quantum check". The link
@@ -690,12 +788,15 @@ pipeline uses the `ci-identity` token.
 
 ### Rollback of the login page
 
-Revert the pull request. The revert removes the `admin-login` resources from the code,
+This is the rollback of the buttons-only pull request (#48), not of the later login
+redesign: never revert that one as is (see the default flow's title above). Revert #48
+by hand, not with `git revert`: keep the `authentik_flow.default_authentication`
+resource and the redesign's brand CSS in place. The revert removes the `admin-login` resources from the code,
 so `prevent_destroy` no longer applies to them: the plan destroys the flow, its stage
 and its three bindings (the `delete_` permissions above), and changes the default
 identification stage back to `user_fields = ["email", "username"]`,
-`pretend_user_exists = true`, `show_source_labels = false`, and the brand CSS back
-to the ribbon alone. `akadmin` then signs in on the default login page again.
+`pretend_user_exists = true`, `show_source_labels = false`, and the login button
+rules in the brand CSS back to authentik's defaults. `akadmin` then signs in on the default login page again.
 
 ### How it works (authentik 2026.11.0 source)
 
@@ -728,7 +829,9 @@ to the ribbon alone. `akadmin` then signs in on the default login page again.
   (`IdentificationStage.ts`, lines 406-458), styled in a flex row that wraps
   (`web/src/flow/stages/identification/styles.css`, lines 1-47). The brand CSS
   (`stacks/identity/brand.css`, end of file) turns the fieldset into a column and
-  gives each button the full width, 3rem height, a border and the large font size. Brand
+  gives each button the full width, 3.25rem height, rounded corners, theme colours
+  and the large font size
+  ([Default brand](#default-brand-login-look-and-corner-ribbon)). Brand
   CSS is adopted into every authentik element's shadow root after its own styles
   (`web/src/elements/Base.ts`, lines 136-140 and 281-283;
   `web/src/common/theme.ts`, lines 253-262), so it reaches the stage's shadow root and
@@ -790,10 +893,11 @@ stop.
    wrong password and an unknown username show the same error.
 2. The default login page: three full-width buttons Apple, GitHub, Google with their
    names, one per row; no username field, no password field, no links under the
-   card; the corner ribbon as before.
-3. The `admin-login` page shows the ribbon.
+   card; the corner ribbon as before; the gradient backdrop, no logo on the card.
+3. The `admin-login` page shows the ribbon and the same look.
 4. GitHub, Apple and Google sign-in for the linked non-admin user work as before.
-5. The admin and user interfaces look unchanged.
+5. The admin and user interfaces look unchanged, the user Settings, Details tab
+   included.
 
 ## Public plan comments
 

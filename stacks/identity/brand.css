@@ -1,9 +1,158 @@
-/* Flow pages (login): the footer link to /cdn-cgi/trace as a ribbon across the
-   top-right corner, and the login buttons (end of file). Brand CSS reaches the whole
-   UI, so every selector names an element only flow pages render: the flow footer
-   ("flow-links", "site-footer") or the login sources ("login-sources").
+/* Flow pages (login, admin-login): a CSS backdrop instead of the photo, a frosted
+   card, the login buttons, and the footer link to /cdn-cgi/trace as a ribbon across
+   the top-right corner. Light by default, dark when authentik's theme is dark.
+   Brand CSS reaches the whole UI, admin and user interface included, so every
+   selector names an element only flow pages render: the flow executor
+   ("ak-flow-executor" and its parts), the identification stage
+   (":host(ak-stage-identification)"), the flow footer ("flow-links", "site-footer")
+   or the login sources ("login-sources"). Not ak-flow-card: the user interface
+   renders it too (Settings, Details tab). The flow card's spacing and title get
+   their values as custom properties set on ::part(main), which inherit into the
+   nested shadow roots; outside ak-flow-executor they are unset and authentik's own
+   values apply.
    authentik escapes the HTML characters lower-than, greater-than and ampersand in
-   brand CSS: no child combinator, no nesting, no "width greater than" media queries. */
+   brand CSS: no child combinator, no nesting, no "width greater than" media queries.
+
+   Built against authentik 2026.11.0 internals; check them after an upgrade:
+   - flow.css paints the flow background on body::before (cascade layer "reset");
+   - the theme: authentik resolves the user's choice, else prefers-color-scheme, into
+     data-theme="light|dark" on the html element;
+   - ak-flow-executor parts: login, main, branding (the logo), challenge,
+     locale-select, footer;
+   - variables: --ak-c-login--BackgroundColorOverlay,
+     --ak-c-flow-executor__locale-select--Color, --ak-global--BackgroundContrastFilter,
+     --ak-c-login-sources-padding-inline, --pf-c-login__main-header--Padding*,
+     --pf-c-login__main-body--Padding* (declared on .pf-c-login, inherited);
+   - the flow card footer's negative bottom margin (-2.25rem);
+   - dark theme source icons come as white dark.svg files, so no icon filter here. */
+
+/* Backdrop: flow.css paints the flow background (the photo) on body::before, in a
+   cascade layer and only on wide screens. This unlayered rule wins at every width. */
+body:has(ak-flow-executor)::before {
+  background-color: #eef3f9;
+  background-image:
+    radial-gradient(rgba(15, 23, 42, 0.06) 1px, transparent 1.5px),
+    radial-gradient(38rem 30rem at 50% 38%, rgba(56, 189, 248, 0.18), transparent 70%),
+    radial-gradient(60rem 42rem at 92% -10%, rgba(45, 212, 191, 0.2), transparent 70%),
+    radial-gradient(52rem 38rem at -8% 110%, rgba(99, 102, 241, 0.12), transparent 70%),
+    linear-gradient(160deg, #f6f9fc 0%, #eef3f9 55%, #e4ecf5 100%);
+  background-size: 1.5rem 1.5rem, cover, cover, cover, cover;
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  background-attachment: fixed;
+}
+
+/* authentik resolves the theme (user choice, else prefers-color-scheme) into
+   data-theme on the html element. */
+html[data-theme="dark"] body:has(ak-flow-executor)::before {
+  background-color: #0b1120;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1.5px),
+    radial-gradient(38rem 30rem at 50% 38%, rgba(56, 189, 248, 0.22), transparent 70%),
+    radial-gradient(60rem 42rem at 92% -10%, rgba(45, 212, 191, 0.24), transparent 70%),
+    radial-gradient(52rem 38rem at -8% 110%, rgba(99, 102, 241, 0.18), transparent 70%),
+    linear-gradient(160deg, #111a2e 0%, #0b1120 55%, #070b15 100%);
+}
+
+/* Narrow screens: authentik covers the backdrop with a plain page colour. */
+ak-flow-executor::part(login) {
+  --ak-c-login--BackgroundColorOverlay: transparent;
+}
+
+/* Language picker and "Powered by authentik" sit on the backdrop. authentik colours
+   the picker through this variable (dark on narrow screens) and puts a contrast
+   drop-shadow behind both; not needed on these backdrops. */
+ak-flow-executor::part(locale-select) {
+  --ak-c-flow-executor__locale-select--Color: #334155;
+}
+
+ak-flow-executor::part(locale-select),
+[name="flow-links"] {
+  --ak-global--BackgroundContrastFilter: none;
+}
+
+[name="flow-links"] li:last-child {
+  color: #334155;
+}
+
+html[data-theme="dark"] ak-flow-executor::part(locale-select) {
+  --ak-c-flow-executor__locale-select--Color: #e2e8f0;
+}
+
+html[data-theme="dark"] [name="flow-links"] li:last-child {
+  color: #e2e8f0;
+}
+
+/* The card: narrow, rounded, lifted off the backdrop. */
+ak-flow-executor::part(main) {
+  /* Inherited into the shadow roots below (the login buttons). */
+  --brand-login-button-bg: #ffffff;
+  --brand-login-button-border: rgba(15, 23, 42, 0.16);
+  --brand-login-button-color: #0f172a;
+  --brand-login-button-hover-bg: #f1f5f9;
+  --brand-login-button-hover-border: rgba(15, 23, 42, 0.4);
+  --brand-login-focus: #0369a1;
+  --brand-title-align: center;
+  --brand-title-weight: 600;
+  /* authentik's flow card spacing: 3rem sides; here 2rem, the buttons fill the card. */
+  --pf-c-login__main-header--PaddingTop: 2rem;
+  --pf-c-login__main-header--PaddingRight: 2rem;
+  --pf-c-login__main-header--PaddingBottom: 0.5rem;
+  --pf-c-login__main-header--PaddingLeft: 2rem;
+  --pf-c-login__main-body--PaddingRight: 2rem;
+  --pf-c-login__main-body--PaddingLeft: 2rem;
+  width: min(100%, 25rem);
+  justify-self: center;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 1rem;
+  background-color: rgba(255, 255, 255, 0.82);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.06),
+    0 24px 56px -20px rgba(15, 23, 42, 0.25);
+}
+
+html[data-theme="dark"] ak-flow-executor::part(main) {
+  --brand-login-button-bg: rgba(30, 41, 59, 0.85);
+  --brand-login-button-border: rgba(148, 163, 184, 0.3);
+  --brand-login-button-color: #e2e8f0;
+  --brand-login-button-hover-bg: rgba(51, 65, 85, 0.95);
+  --brand-login-button-hover-border: rgba(203, 213, 225, 0.6);
+  --brand-login-focus: #7dd3fc;
+  border-color: rgba(148, 163, 184, 0.16);
+  background-color: rgba(15, 23, 42, 0.72);
+  box-shadow:
+    0 1px 2px rgba(2, 6, 23, 0.3),
+    0 28px 64px -16px rgba(2, 6, 23, 0.7);
+}
+
+/* No brand logo on the card; "Powered by authentik" stays in the footer. */
+ak-flow-executor::part(branding) {
+  display: none;
+}
+
+/* The card title. This selector also matches the user interface's settings card;
+   there the variables are unset and the fallbacks are authentik's own values. */
+.pf-c-login__main-header .pf-c-title.pf-m-3xl {
+  font-weight: var(--brand-title-weight, var(--pf-c-title--m-3xl--FontWeight));
+  text-align: var(--brand-title-align, inherit);
+}
+
+ak-flow-executor::part(challenge) {
+  padding-block-end: 2rem;
+}
+
+:host(ak-stage-identification) .pf-c-form p {
+  color: var(--pf-global--Color--200);
+  text-align: center;
+}
+
+@media (max-width: 36.25rem) {
+  ak-flow-executor::part(main) {
+    width: auto;
+    margin: 3.5rem 0.75rem 0;
+  }
+}
 
 /* The footer's drop-shadow filter makes it the containing block of position: fixed
    (and clips it). Without the filter the ribbon is fixed to the viewport. */
@@ -13,13 +162,6 @@ footer[name="site-footer"] {
 
 ak-flow-executor::part(footer) {
   filter: none !important;
-}
-
-/* The same drop-shadow back on "Powered by authentik", the last item (layout.css). */
-@media (min-width: 36.26rem) and (min-height: 27.51rem) {
-  [name="flow-links"] li:last-child {
-    filter: var(--ak-global--BackgroundContrastFilter);
-  }
 }
 
 /* The link's list item leaves the footer grid: "Powered by authentik" stays alone,
@@ -87,14 +229,59 @@ fieldset[name="login-sources"] {
   flex-direction: column;
   flex-wrap: nowrap;
   align-items: stretch;
-  gap: var(--pf-global--spacer--md);
+  gap: 0.75rem;
+  /* The card footer has a negative bottom margin (-2.25rem): 2rem below the buttons. */
+  margin-block-end: 2.25rem;
+  /* authentik's side padding (3rem) is this variable; 2rem matches the card. */
+  --ak-c-login-sources-padding-inline: 2rem;
 }
 
 fieldset[name="login-sources"] .source-button {
   flex: 0 0 auto;
   width: 100%;
-  min-height: 3rem;
+  min-height: 3.25rem;
   padding-block: var(--pf-global--spacer--sm);
-  border: 1px solid var(--pf-global--BorderColor--100);
+  border: 1px solid var(--brand-login-button-border, var(--pf-global--BorderColor--100));
+  border-radius: 0.75rem;
+  background-color: var(--brand-login-button-bg, var(--pf-global--BackgroundColor--100));
+  color: var(--brand-login-button-color, var(--pf-global--Color--100));
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
   font-size: var(--pf-global--FontSize--lg);
+  font-weight: 600;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
+}
+
+fieldset[name="login-sources"] .source-button::after {
+  border: 0;
+}
+
+fieldset[name="login-sources"] .source-button:hover {
+  border-color: var(--brand-login-button-hover-border, var(--pf-global--Color--200));
+  background-color: var(--brand-login-button-hover-bg, var(--pf-global--BackgroundColor--200));
+  box-shadow: 0 8px 20px -8px rgba(15, 23, 42, 0.4);
+  transform: translateY(-1px);
+}
+
+fieldset[name="login-sources"] .source-button:active {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  transform: none;
+}
+
+fieldset[name="login-sources"] .source-button:focus-visible {
+  outline: 3px solid var(--brand-login-focus, var(--pf-global--primary-color--100));
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  fieldset[name="login-sources"] .source-button {
+    transition: none;
+  }
+
+  fieldset[name="login-sources"] .source-button:hover {
+    transform: none;
+  }
 }
