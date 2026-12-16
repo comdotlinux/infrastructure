@@ -350,6 +350,18 @@ or GitHub secrets.
 
 `stacks/k3s` itself does not need it.
 
+## Owner access from the laptop (kubectl, Lens)
+
+Port 6443 stays closed; the API is reached through the owner's SSH session.
+
+1. `just arm1-kubeconfig` copies `/etc/rancher/k3s/k3s.yaml` to `~/.kube/arm-1.yaml`
+   (mode 600). It is the k3s admin client certificate: cluster admin, never in the
+   repository. Its server is `https://127.0.0.1:6443`, valid for the certificate, so
+   it needs no edit. Run it again after k3s rotates its certificates.
+2. `just arm1-kube-tunnel` forwards `127.0.0.1:6443` to the API until Ctrl-C.
+3. kubectl: `KUBECONFIG=~/.kube/arm-1.yaml kubectl get nodes`. Lens: add the
+   kubeconfig file `~/.kube/arm-1.yaml`.
+
 ## What is public
 
 The plan comment shows the resource, the version, the two pinned sums, the script's
