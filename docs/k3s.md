@@ -274,7 +274,8 @@ output stays in `/var/log/k3s-apparmor.log` on arm-1.
 
 ### After the first apply
 
-The owner, on arm-1 or with a kubeconfig:
+The owner, on arm-1 or with a kubeconfig
+([laptop access](#owner-access-from-the-laptop-kubectl-lens)):
 
 1. Delete the pod `authentik-db-1` in the namespace `authentik` (its database is
    still empty). CloudNativePG recreates it.
@@ -349,6 +350,21 @@ or GitHub secrets.
   go to `$RUNNER_TEMP/arm1-kube.log` (mode 600), which is never printed.
 
 `stacks/k3s` itself does not need it.
+
+## Owner access from the laptop (kubectl, Lens)
+
+Port 6443 stays closed; the API is reached through the owner's SSH session.
+
+1. `just arm1-kubeconfig` copies `/etc/rancher/k3s/k3s.yaml` to `~/.kube/arm-1.yaml`
+   (mode 600). It is the k3s admin client certificate: cluster admin, never in the
+   repository. Its server is `https://127.0.0.1:6443`, valid for the certificate, so
+   it needs no edit. A failed copy keeps the previous file. Run it again after k3s
+   rotates its certificates (kubectl then reports an expired or unknown certificate).
+   The file sits on the laptop disk: keep the disk encrypted.
+2. `just arm1-kube-tunnel` forwards `127.0.0.1:6443` to the API until Ctrl-C; keep its
+   terminal open. It exits at once if local port 6443 is already taken.
+3. kubectl: `KUBECONFIG=~/.kube/arm-1.yaml kubectl get nodes`. Lens: add the
+   kubeconfig file `~/.kube/arm-1.yaml`.
 
 ## What is public
 
