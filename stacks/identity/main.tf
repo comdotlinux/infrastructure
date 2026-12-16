@@ -415,6 +415,8 @@ resource "authentik_stage_captcha" "turnstile" {
   js_url      = "https://challenges.cloudflare.com/turnstile/v0/api.js"
   api_url     = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
   interactive = true
+  # When false, authentik skips the siteverify "success" check (stage.py): any token passes.
+  error_on_invalid_score = true
 
   lifecycle {
     prevent_destroy = true

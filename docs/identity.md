@@ -1040,6 +1040,9 @@ The check also guards `admin-login`, so a broken widget locks out `akadmin` too:
 - Wrong secret: every token fails siteverify (`invalid-input-secret`), "Invalid
   captcha response", on both flows.
 - Cloudflare's challenge service down: nobody gets past the captcha.
+- An ad blocker, a privacy extension or a DNS filter that blocks
+  `challenges.cloudflare.com` blocks the widget, and with it `admin-login`.
+  Allow-list the domain in that browser or network, or use the recovery key.
 
 Recovery without a login: authentik's recovery key, as in
 [Lockout recovery](#lockout-recovery). `/recovery/use-token/<key>/` logs the user in
@@ -1060,7 +1063,9 @@ Instead:
 1. Fast, if the login is broken: as `akadmin` (recovery key if needed), **Flows and
    Stages**, **Flows**, open `default-authentication-flow` and `admin-login`, tab
    **Stage Bindings**, delete the binding of stage `turnstile` (order 5) in each. The
-   login works again at once.
+   login works again at once. From then on the step-2 pull request must be the next
+   apply of `stacks/identity`: any other identity plan would add
+   `default_turnstile` or `admin_login_turnstile` again, and that is a stop.
 2. A pull request that removes only `authentik_stage_captcha.turnstile`,
    `authentik_flow_stage_binding.default_turnstile`,
    `authentik_flow_stage_binding.admin_login_turnstile` and

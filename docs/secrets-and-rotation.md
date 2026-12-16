@@ -277,9 +277,15 @@ writes anything to arm-1. Afterwards `bootstrap/arm-1/vm-env.sh check` must prin
   the restart. Not yet performed.
 - **Turnstile secret key**, only if it leaked: rotate it in the Cloudflare dashboard
   (Turnstile, the widget, **Rotate secret key**; old and new are both valid for two
-  hours), `bootstrap/arm-1/run.sh plan -refresh-only -out=ts.tfplan` and apply it, so
-  the state holds the new secret, then `just arm1-turnstile-secrets` and apply
-  `stacks/identity`, all within the two hours. Not yet performed.
+  hours), `just arm1 plan -refresh-only -out=ts.tfplan` and `just arm1 apply
+  ts.tfplan`, so the state holds the new secret (provider 5.30.0 reads the widget
+  with Cloudflare's widget details call, whose answer includes `secret`, and stores
+  that answer in state: `internal/services/turnstile_widget/resource.go`, `Read`),
+  then `just arm1-turnstile-secrets` and apply `stacks/identity`, all within the two
+  hours. `vm-env.sh check` compares the Secret with its Vault copy only, not with
+  `bootstrap/arm-1` state and not with the captcha stage's `private_key` in authentik:
+  after a rotation it says `match` before `turnstile-secrets` has run, so run it
+  anyway. Not yet performed.
 - **`AUTHENTIK_SECRET_KEY`: never rotated.** authentik signs sessions and other data
   with it; a new key logs everybody out and makes data signed with the old key
   unreadable. `vm-env.sh` never replaces it, on arm-1 or in the Vault.

@@ -472,8 +472,11 @@ hint when it has expired. The vault, its key and its compartment come from the
 
 Two more subcommands use the Vault copies:
 
-- `vm-env.sh restore-secrets`: after a rebuild of arm-1, writes every Secret from its
-  Vault copy only. It reads nothing from OpenTofu state and asks for no password.
+- `vm-env.sh restore-secrets`: after a rebuild of arm-1, writes the Secrets of
+  `authentik-secrets` from their Vault copies only. It reads nothing from OpenTofu
+  state and asks for no password. The Secrets of `identity-secrets`,
+  `identity-sources-secrets` and `turnstile-secrets` come back by running those again
+  (Enter at every prompt keeps the Vault copies).
 - `vm-env.sh check`: compares each Secret value on arm-1 with its Vault copy by
   SHA-256 and prints one line per Vault name: `match`, `mismatch`, `no Vault copy` or
   `no working copy`. The akadmin password has no working copy: its line says whether

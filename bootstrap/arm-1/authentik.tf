@@ -75,10 +75,18 @@ resource "cloudflare_turnstile_widget" "authentik" {
   domains    = [var.auth_hostname]
   mode       = "managed"
   region     = "world"
+
+  # A replacement makes new keys and breaks every login until turnstile-secrets and
+  # stacks/identity run again. Removing the block (rollback) still destroys it.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
-# Both sent to arm-1 on stdin by vm-env.sh turnstile-secrets. The site key is public in
-# the login page, but it names the widget: sensitive like the rest.
+# Both sent to arm-1 on stdin by vm-env.sh turnstile-secrets. In Cloudflare provider v5
+# the widget's id is the site key and is not sensitive, so the laptop's plan and apply
+# output shows it; that is fine, the key is public in the login page. The outputs are
+# sensitive anyway, like every other output here.
 output "authentik_turnstile_site_key" {
   value     = cloudflare_turnstile_widget.authentik.sitekey
   sensitive = true
