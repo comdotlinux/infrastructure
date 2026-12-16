@@ -231,6 +231,8 @@ from `authentik-db-owner`; the superuser Secret is disabled.
 | `authentik-secret-key`  | `AUTHENTIK_SECRET_KEY`              | `openssl rand 60` on the laptop           | `authentik-secret-key`                  | authentik server and worker |
 | `authentik-db-owner`    | `password`                          | `openssl rand -base64 32` on the laptop   | `authentik-db-owner-password`           | authentik, CloudNativePG    |
 | `authentik-bootstrap`   | `AUTHENTIK_BOOTSTRAP_PASSWORD_HASH` | hash of the owner's password, on laptop   | `authentik-bootstrap-password-hash`     | authentik, first start only |
+| `authentik-turnstile`   | `site_key`                          | Cloudflare, `bootstrap/arm-1` local state | `authentik-turnstile-site-key`          | `stacks/identity` plan      |
+| `authentik-turnstile`   | `secret_key`                        | Cloudflare, `bootstrap/arm-1` local state | `authentik-turnstile-secret-key`        | `stacks/identity` plan      |
 | none (Vault only)       | akadmin password                    | the owner, at the `vm-env.sh` prompt      | `authentik-admin-password`              | the owner                   |
 
 Anyone with root on arm-1 (the owner, and the CI key: see
@@ -246,6 +248,11 @@ they had a Vault copy; they stay there too.
 
 The akadmin password itself is in the Vault (`authentik-admin-password`) and in the
 owner's password manager, never on arm-1: the cluster holds only its hash.
+
+`authentik-turnstile` is made by `vm-env.sh turnstile-secrets` (recipe
+`just arm1-turnstile-secrets`), not by `authentik-secrets`; `stacks/identity` copies
+both keys into its captcha stage ([identity.md](identity.md#turnstile-before-login)).
+Not yet made.
 
 ### Rotation for authentik
 
@@ -268,6 +275,17 @@ writes anything to arm-1. Afterwards `bootstrap/arm-1/vm-env.sh check` must prin
   -out=tunnel.tfplan`, apply it, then `vm-env.sh authentik-secrets`, which adds a
   Vault version and restarts cloudflared. The login page is down from the apply until
   the restart. Not yet performed.
+- **Turnstile secret key**, only if it leaked: rotate it in the Cloudflare dashboard
+  (Turnstile, the widget, **Rotate secret key**; old and new are both valid for two
+  hours), `just arm1 plan -refresh-only -out=ts.tfplan` and `just arm1 apply
+  ts.tfplan`, so the state holds the new secret (provider 5.30.0 reads the widget
+  with Cloudflare's widget details call, whose answer includes `secret`, and stores
+  that answer in state: `internal/services/turnstile_widget/resource.go`, `Read`),
+  then `just arm1-turnstile-secrets` and apply `stacks/identity`, all within the two
+  hours. `vm-env.sh check` compares the Secret with its Vault copy only, not with
+  `bootstrap/arm-1` state and not with the captcha stage's `private_key` in authentik:
+  after a rotation it says `match` before `turnstile-secrets` has run, so run it
+  anyway. Not yet performed.
 - **`AUTHENTIK_SECRET_KEY`: never rotated.** authentik signs sessions and other data
   with it; a new key logs everybody out and makes data signed with the old key
   unreadable. `vm-env.sh` never replaces it, on arm-1 or in the Vault.

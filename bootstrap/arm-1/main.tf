@@ -7,7 +7,8 @@
 # cloudflared inside the cluster runs.
 #
 # Credentials: CLOUDFLARE_API_TOKEN in the environment (Account: Cloudflare Tunnel
-# Edit, Access: Apps and Policies Edit, Access: Service Tokens Edit; Zone: DNS Edit).
+# Edit, Access: Apps and Policies Edit, Access: Service Tokens Edit, Turnstile Edit;
+# Zone: DNS Edit).
 # State stays local (gitignored) and encrypted.
 
 terraform {

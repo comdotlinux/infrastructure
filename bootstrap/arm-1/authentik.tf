@@ -64,3 +64,35 @@ output "authentik_tunnel_token" {
   value     = data.cloudflare_zero_trust_tunnel_cloudflared_token.authentik.token
   sensitive = true
 }
+
+# Cloudflare Turnstile in front of the login: stacks/identity binds a captcha stage with
+# this widget before the login buttons and the admin-login form (docs/identity.md).
+# Managed mode: Cloudflare shows a checkbox only when its signals are unsure. Free plan:
+# up to 20 widgets, 10 hostnames each, unlimited challenges.
+resource "cloudflare_turnstile_widget" "authentik" {
+  account_id = var.cloudflare_account_id
+  name       = "authentik login"
+  domains    = [var.auth_hostname]
+  mode       = "managed"
+  region     = "world"
+
+  # A replacement makes new keys and breaks every login until turnstile-secrets and
+  # stacks/identity run again. Removing the block (rollback) still destroys it.
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Both sent to arm-1 on stdin by vm-env.sh turnstile-secrets. In Cloudflare provider v5
+# the widget's id is the site key and is not sensitive, so the laptop's plan and apply
+# output shows it; that is fine, the key is public in the login page. The outputs are
+# sensitive anyway, like every other output here.
+output "authentik_turnstile_site_key" {
+  value     = cloudflare_turnstile_widget.authentik.sitekey
+  sensitive = true
+}
+
+output "authentik_turnstile_secret_key" {
+  value     = cloudflare_turnstile_widget.authentik.secret
+  sensitive = true
+}

@@ -21,6 +21,8 @@ buttons-only login page and `akadmin`'s `admin-login` flow).
   no username or password form. `akadmin` signs in with password and TOTP on its own
   flow, `/if/flow/admin-login/`: see
   [Buttons-only login page and admin login](#buttons-only-login-page-and-admin-login).
+- Cloudflare Turnstile before the login buttons and before the `admin-login` form,
+  planned: see [Turnstile before login](#turnstile-before-login).
 - A footer link on every flow page, "Post-quantum check: connection key exchange", to
   `/cdn-cgi/trace` ([authentik.md](authentik.md#post-quantum)), shown as a ribbon
   across the top-right corner by the default brand's custom CSS
@@ -140,10 +142,15 @@ As `akadmin` in the admin interface (password and TOTP).
    | `authentik_flows.view_flowstagebinding`                      | the three bindings of `admin-login`                  |
    | `authentik_stages_identification.add_identificationstage`    | `admin-login-identification`                         |
    | `authentik_stages_identification.delete_identificationstage` | `admin-login-identification` (rollback)              |
+   | `authentik_stages_captcha.add_captchastage`                  | the Turnstile captcha stage `turnstile`              |
+   | `authentik_stages_captcha.change_captchastage`               | `turnstile` (keys, URLs)                             |
+   | `authentik_stages_captcha.view_captchastage`                 | `turnstile` (read back after each apply and plan)    |
+   | `authentik_stages_captcha.delete_captchastage`               | `turnstile` (rollback)                               |
 
    These permissions are global and are not a least-privilege set: see
    [Trust level of the `ci-identity` token](#trust-level-of-the-ci-identity-token).
-   Not granted: any stage `add_` permission other than the identification stage's,
+   Not granted: any stage `add_` permission other than the identification and
+   captcha stages',
    `authentik_crypto.view_certificatekeypair_key` and
    `view_certificatekeypair_certificate` (`stacks/identity` must look the key up
    with `fetch_key = false` and `fetch_certificate = false`), any user, role or token
@@ -167,6 +174,14 @@ As `akadmin` in the admin interface (password and TOTP).
    `change_` permission does not fail the plan, only the apply. With
    `delete_identificationstage` granted, only `prevent_destroy` keeps a destroy plan
    away from authentik's default login stage.
+
+   The four `authentik_stages_captcha` rows were added with
+   [Turnstile before login](#turnstile-before-login): add them before that plan. The
+   two new bindings use the `*_flowstagebinding` permissions above. The codenames
+   are the app label `authentik_stages_captcha` (`authentik/stages/captcha/apps.py`)
+   and Django's defaults for the model `CaptchaStage`; the provider calls
+   `/stages/captcha/` to create, read, update and delete
+   (`pkg/provider/resource_stage_captcha.go`).
 
    `authentik_rbac.edit_system_settings` covers every system setting of authentik
    (`authentik/admin/api/settings.py`), not only the footer links: also `base_url`,
@@ -207,6 +222,11 @@ and this document does not claim it is:
   second factor. Global `change_identificationstage` and
   `delete_identificationstage` can put the password field back on the login page or
   delete any identification stage.
+- Global `add_captchastage` and `change_captchastage` let a holder point the
+  captcha stage's `js_url` at their own script, which then runs in the login page of
+  every flow that binds it and can read what users type, the `admin-login` password
+  included (authentik's security hardening docs name this risk). Global
+  `delete_captchastage` and the binding permissions can remove the check.
 - Global `add_flow`, `add_flowstagebinding` and `add_identificationstage` let a holder
   build a flow from an identification stage without a password plus the login stage,
   and sign in as any user, `akadmin` included, with no password and no MFA. These
@@ -302,6 +322,7 @@ for `stacks/authentik`. No variables besides the state passphrase and no outputs
 | Google client ID and secret              | `authentik/authentik-google`                             |
 | GitHub client ID and secret              | `authentik/authentik-github`                             |
 | Apple Services ID, Team ID, Key ID, key  | `authentik/authentik-apple`                              |
+| Turnstile site key and secret            | `authentik/authentik-turnstile`                          |
 | Demo client secret, demo URL             | `oidc-demo/oidc-demo`                                    |
 | Issuer URL of the demo (`OIDC_PROVIDER`) | Secret `oidc-demo/oidc-demo-provider`, made by the stack |
 
@@ -899,6 +920,199 @@ stop.
 5. The admin and user interfaces look unchanged, the user Settings, Details tab
    included.
 
+## Turnstile before login
+
+**Status: planned. Built, tested with stubs (`turnstile-secrets`) and `tofu validate`
+only; nothing of it has run.** Apply it after the buttons-only login page.
+
+A Cloudflare Turnstile check runs before the login page shows anything else: on
+`default-authentication-flow` before the Apple, GitHub and Google buttons, on
+`admin-login` before the username and password form. Each is one captcha stage,
+`turnstile`, bound at order 5, before the identification stage at order 10. The
+widget is made by `bootstrap/arm-1` (`authentik.tf`, `cloudflare_turnstile_widget.authentik`):
+mode Managed, the authentik hostname as its only domain, region `world`.
+
+### Owner runbook for Turnstile
+
+The order matters: the Secret `authentik/authentik-turnstile` must exist before the
+plan of `stacks/identity`, whose data source fails on a missing Secret.
+
+1. Cloudflare dashboard, **My Profile**, **API Tokens**: edit the laptop's token
+   (`~/.config/infrastructure/cloudflare-token`) and add **Account**, **Turnstile**,
+   **Edit** ([bootstrap.md](bootstrap.md#files-in-configinfrastructure)).
+2. Laptop:
+
+   ```sh
+   just arm1 plan -out=turnstile.tfplan      # expected: 1 to add, 0 to change, 0 to destroy
+   just arm1 apply turnstile.tfplan
+   ~/.local/bin/oci session authenticate     # profile DEFAULT; lasts about an hour
+   just arm1-turnstile-secrets               # nothing typed
+   just arm1-check                           # the two authentik-turnstile-* lines: "match"
+   ```
+
+   The plan adds only `cloudflare_turnstile_widget.authentik`; its two outputs are
+   `(sensitive value)`. Any other change, any "destroy" or "must be replaced" is a
+   stop.
+3. As `akadmin`, add the four `authentik_stages_captcha` permissions to the role
+   `identity-iac` ([the table above](#authentik-role-service-account-and-api-token)).
+   In the admin interface, **Flows and Stages**, **Flows**,
+   `default-authentication-flow`, **Stage Bindings**: check that no binding has an
+   order below 10 (the blueprint binds identification at 10; the provider cannot
+   read bindings).
+4. Comment `digger plan` on the pull request, check it against the
+   [expected plan](#plan-of-turnstile), approve the `production` run.
+5. Before closing the current authentik session, in a private window: open
+   `https://auth.example.org/if/flow/admin-login/` (the real hostname). Turnstile
+   first (often it passes by itself, otherwise a checkbox), then the form; sign in
+   with password and TOTP. Then `https://auth.example.org/`: Turnstile, then the
+   three buttons. If either fails, keep the open session and
+   [roll back](#rollback-of-turnstile).
+
+### How Turnstile works here (authentik 2026.11.0 source)
+
+- Resource `authentik_stage_captcha` (provider v2026.11.0,
+  `pkg/provider/resource_stage_captcha.go`): `name`, `public_key`, `private_key`
+  (sensitive, write-only in the API), `js_url`, `api_url`, `interactive`,
+  `score_min_threshold`, `score_max_threshold`, `error_on_invalid_score`. The
+  provider's defaults for the URLs are reCAPTCHA's, so both are set:
+  `https://challenges.cloudflare.com/turnstile/v0/api.js` and
+  `https://challenges.cloudflare.com/turnstile/v0/siteverify` (authentik's captcha
+  stage docs, "Cloudflare Turnstile"; Cloudflare's siteverify docs).
+  `request_content_type` is not in the provider; authentik's default, form encoded,
+  is what siteverify accepts.
+- `interactive = true` matters. authentik's docs: enable it for Managed or Invisible
+  widgets. With it off, the web stage calls `turnstile.render` inside a container of
+  0x0 pixels (`web/src/flow/stages/captcha/CaptchaStage.ts`, `renderBody`;
+  `CaptchaStage.css`, `.ak-invisible-challenge`): a Managed widget that wants a
+  checkbox click could not be clicked. With it on, the widget renders in the card at
+  size `flexible` (`controllers/turnstile.ts`, `mount`), and authentik submits the
+  token as soon as Turnstile calls back: there is no button.
+- The site key and secret come from Secret `authentik/authentik-turnstile`, so the plan
+  shows them as `(sensitive value)`. The site key is public in the login page, but it
+  names the widget and is handled like the other values.
+- authentik sends the token, the secret and the client IP to siteverify
+  (`authentik/stages/captcha/stage.py`, `verify_captcha_token`). Turnstile answers
+  without a `score`, so the thresholds are not used and keep their defaults.
+  `success: false` gives "Invalid captcha response" (with "Retrying may solve this
+  issue." for expired or duplicate tokens); a network error gives "Failed to
+  validate token". authentik's egress allows the internet (`stacks/authentik`,
+  `authentik_egress`).
+- With no user known yet, the captcha card shows no user name or "Not you?" link:
+  `ak-form-static` renders nothing for an empty user name
+  (`web/src/flow/FormStatic.ts`).
+- Turnstile tokens are single-use and valid for 300 seconds. The stage runs once per
+  flow run; the identification stage after it does not ask again.
+
+### Brand CSS and the widget
+
+The captcha stage renders in the same flow card as the other stages. Its widget
+container is a `div.ak-captcha-container` in the flow executor's light DOM, slotted
+into the card (`CaptchaStage.ts`, `container`; `shared.ts`, `CAPTCHA_SLOT`). No rule of
+`brand.css` names it or the stage. The flexible widget is at least 300px wide
+(Cloudflare's widget configuration docs). The card is up to 25rem (400px) with 2rem
+body padding, 334px of content; on narrow screens the card is the viewport less
+1.5rem, so a 375px phone would leave about 285px. `brand.css` therefore sets the card
+body's side padding to 1rem below 36.25rem width: about 317px on 375px, 302px on
+360px. The login buttons are in the card footer with their own padding variable and
+do not move. Narrower than about 358px, the widget still overflows the card. Not seen on authentik: a
+working widget needs the real keys.
+
+### Cost and privacy
+
+Turnstile is free: Cloudflare's Turnstile plans page (checked 2026-12-16) gives the
+Free plan up to 20 widgets, 10 hostnames per widget and unlimited challenges; this
+uses one widget with one hostname. No payment details are needed. Two more Vault secrets:
+23 of the 150 free ones.
+
+Privacy: the login page and `admin-login` now load JavaScript and an iframe from
+`challenges.cloudflare.com`, which sees the visitor's IP address, browser signals and
+the page. Cloudflare already terminates TLS for the authentik hostname, so it sees
+that traffic anyway; the widget adds Cloudflare's challenge scripts in the browser.
+authentik sets no Content Security Policy that would block it.
+
+### Lockout and wrong keys
+
+The check also guards `admin-login`, so a broken widget locks out `akadmin` too:
+
+- Wrong or deleted site key, or a widget without the authentik hostname: the widget
+  shows `Turnstile error:` and a code (for example 110200, domain not allowed) and the
+  flow never reaches the buttons or the form.
+- Wrong secret: every token fails siteverify (`invalid-input-secret`), "Invalid
+  captcha response", on both flows.
+- Cloudflare's challenge service down: nobody gets past the captcha.
+- An ad blocker, a privacy extension or a DNS filter that blocks
+  `challenges.cloudflare.com` blocks the widget, and with it `admin-login`.
+  Allow-list the domain in that browser or network, or use the recovery key.
+
+Recovery without a login: authentik's recovery key, as in
+[Lockout recovery](#lockout-recovery). `/recovery/use-token/<key>/` logs the user in
+directly (`authentik/recovery/views.py`, `UseTokenView.get`: `login()` with the inbuilt
+backend, then a redirect to the user interface): no flow, so no captcha. Then fix the
+keys (`just arm1-turnstile-secrets` after a check of the widget) or remove the two
+bindings in the admin interface. The `ci-identity` token is an API token, not a flow
+login: pull requests and plans keep working.
+
+### Rollback of Turnstile
+
+Not a plain `git revert` of this pull request: it would also remove the widget, its
+outputs and `turnstile-secrets` from `bootstrap/arm-1`, and a removed resource block
+takes its `prevent_destroy` with it, so the identity plan would destroy whatever the
+revert drops without a stop, with the global `delete_` permissions of `ci-identity`.
+Instead:
+
+1. Fast, if the login is broken: as `akadmin` (recovery key if needed), **Flows and
+   Stages**, **Flows**, open `default-authentication-flow` and `admin-login`, tab
+   **Stage Bindings**, delete the binding of stage `turnstile` (order 5) in each. The
+   login works again at once. From then on the step-2 pull request must be the next
+   apply of `stacks/identity`: any other identity plan would add
+   `default_turnstile` or `admin_login_turnstile` again, and that is a stop.
+2. A pull request that removes only `authentik_stage_captcha.turnstile`,
+   `authentik_flow_stage_binding.default_turnstile`,
+   `authentik_flow_stage_binding.admin_login_turnstile` and
+   `data.kubernetes_secret_v1.turnstile` from `stacks/identity/main.tf`. Expected
+   plan: 0 to add, 0 to change, 3 to destroy (1 to destroy if step 1 removed the
+   bindings: the refresh drops them from state). Any other destroy, any change to
+   another resource is a stop.
+3. Optional, laptop: remove the widget and its outputs from `bootstrap/arm-1` (plan:
+   1 to destroy), the Secret `authentik/authentik-turnstile` on arm-1 and the two
+   Vault secrets. Leaving them costs nothing.
+
+### Source URLs skip the check
+
+`/source/oauth/login/<slug>/` (for example `/source/oauth/login/google/`) starts the
+provider's login directly: `DispatcherView` with `RequestKind.REDIRECT`
+(`authentik/sources/oauth/urls.py`) runs `OAuthRedirect.get_redirect_url`
+(`authentik/sources/oauth/views/redirect.py`), which checks only that the source
+exists and is enabled; no flow and no captcha. The callback then runs
+`default-source-authentication`, which has no captcha either. This is accepted:
+Google, GitHub and Apple run their own bot and abuse checks before they send anyone
+back, and only an account already linked to an authentik user signs in
+(`user_matching_mode = "identifier"`, no enrollment flow). Turnstile guards the page
+that lists the buttons and the `admin-login` password form, the only password login.
+
+### Plan of Turnstile
+
+`bootstrap/arm-1` (laptop): 1 to add, `cloudflare_turnstile_widget.authentik`.
+
+`stacks/identity`, with everything before it applied: 3 to add, 0 to change, 0 to
+destroy:
+
+- add: `authentik_stage_captcha.turnstile` (`public_key` and `private_key`
+  `(sensitive value)`), `authentik_flow_stage_binding.default_turnstile` and
+  `authentik_flow_stage_binding.admin_login_turnstile` (order 5 each).
+
+If the buttons-only login page has not been applied yet, its plan and these add up.
+Any other change, any "destroy" or "must be replaced" is a stop.
+
+### Verification of Turnstile
+
+1. The plan comments show no site key, secret or hostname.
+2. `admin-login` and the default login page as in step 5 of the runbook: Turnstile
+   first, then the form or the three buttons; a narrow phone shows the widget inside
+   the card.
+3. GitHub, Apple and Google sign-in for the linked non-admin user work as before.
+4. Cloudflare dashboard, Turnstile, the widget's analytics: challenges solved.
+
 ## Public plan comments
 
 - Secret marking hides values in the plan, but not in error text. If an identity
@@ -922,4 +1136,6 @@ behaviour read from its 2026.11.0 source, API calls from GitHub runners through
 Cloudflare, and the demo pod as user 65532. The buttons-only login page and
 `admin-login`: the stage behaviour, the permission list and the button CSS are read
 from source only; neither a browser render on authentik nor an `akadmin` login
-through `admin-login` has happened.
+through `admin-login` has happened. Turnstile: the widget, `turnstile-secrets` (stubs
+only), the captcha stage and its bindings, the permission list and the narrow-screen
+padding are read from source and docs only.

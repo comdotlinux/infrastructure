@@ -440,13 +440,18 @@ owner reads and writes them with the OCI CLI session from `oci session authentic
 commands, the Console path, the free-tier limits, the naming scheme and what the CI
 user may do there are in
 [secrets-and-rotation.md](secrets-and-rotation.md#oracle-vault). After a rebuild of
-arm-1, `bootstrap/arm-1/vm-env.sh restore-secrets` writes every Secret above from its
-Vault copy.
+arm-1, `bootstrap/arm-1/vm-env.sh restore-secrets` writes the Secrets of
+`authentik-secrets` from their Vault copies; the Secrets of the other subcommands come
+back as in [Disaster recovery](#disaster-recovery).
 
 ## Disaster recovery
 
-- arm-1 rebuilt: `bootstrap/arm-1/vm-env.sh restore-secrets` writes every Secret from
-  its Vault copy ([Oracle Vault](#oracle-vault)); then the stack is applied again.
+- arm-1 rebuilt: `bootstrap/arm-1/vm-env.sh restore-secrets` writes the Secrets of
+  `authentik-secrets` from their Vault copies ([Oracle Vault](#oracle-vault)); then the
+  stack is applied again. It does not write the others: run `identity-secrets` and
+  `identity-sources-secrets` with Enter at every prompt (Vault copies) and
+  `turnstile-secrets` (from `bootstrap/arm-1` state) before the next plan of
+  `stacks/identity`.
 - Database: restore from the bucket with CloudNativePG's recovery bootstrap, as the
   [Restore test](#restore-test) does into a separate cluster; that restore ran and
   passed on 2026-12-14. Restoring over the live cluster is not yet written or tried.

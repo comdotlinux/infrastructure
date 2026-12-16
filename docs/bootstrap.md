@@ -24,8 +24,10 @@ The Cloudflare API token needs, for `bootstrap/micro-1`: Account, Cloudflare Tun
 Edit; Account, Access: Apps and Policies, Edit (the owner's SSH application,
 [ssh-access.md](ssh-access.md)); Zone, DNS, Edit. `bootstrap/arm-1` needs in addition:
 Account, Access: Service Tokens, Edit (the API names these "Access:
-Apps and Policies Write" and "Access: Service Tokens Write"). The zone of the arm-1
-hostnames must be in the token's DNS zone resources.
+Apps and Policies Write" and "Access: Service Tokens Write"); and for the Turnstile
+widget of `authentik.tf`: Account, Turnstile, Edit (the API and the provider's
+`cloudflare_turnstile_widget` docs, v5.30.0, name it "Turnstile Sites Write"). The
+zone of the arm-1 hostnames must be in the token's DNS zone resources.
 
 ## The `run.sh` wrappers
 
@@ -290,6 +292,12 @@ tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.
   to `http://oidc-demo.oidc-demo.svc.cluster.local:9009`, its DNS record, and the
   Secrets and Vault copies of the Google client, the authentik API token and the
   demo. See [identity.md](identity.md).
+- `authentik.tf` and `vm-env.sh turnstile-secrets` (laptop; not yet applied or run):
+  the Cloudflare Turnstile widget for the authentik hostname (mode Managed) with two
+  sensitive outputs, `authentik_turnstile_site_key` and
+  `authentik_turnstile_secret_key`, which `turnstile-secrets` copies to the Vault and
+  to Secret `authentik/authentik-turnstile`, read again on every run like the tunnel
+  token. See [identity.md](identity.md#turnstile-before-login).
 
 `arm-1.vars` exports `TF_VAR_cloudflare_account_id`, `TF_VAR_cloudflare_zone_id`,
 `TF_VAR_team_name` (the Zero Trust team name), `TF_VAR_ssh_hostname`,
@@ -464,8 +472,11 @@ hint when it has expired. The vault, its key and its compartment come from the
 
 Two more subcommands use the Vault copies:
 
-- `vm-env.sh restore-secrets`: after a rebuild of arm-1, writes every Secret from its
-  Vault copy only. It reads nothing from OpenTofu state and asks for no password.
+- `vm-env.sh restore-secrets`: after a rebuild of arm-1, writes the Secrets of
+  `authentik-secrets` from their Vault copies only. It reads nothing from OpenTofu
+  state and asks for no password. The Secrets of `identity-secrets`,
+  `identity-sources-secrets` and `turnstile-secrets` come back by running those again
+  (Enter at every prompt keeps the Vault copies).
 - `vm-env.sh check`: compares each Secret value on arm-1 with its Vault copy by
   SHA-256 and prints one line per Vault name: `match`, `mismatch`, `no Vault copy` or
   `no working copy`. The akadmin password has no working copy: its line says whether

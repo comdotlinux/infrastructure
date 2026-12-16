@@ -203,6 +203,11 @@ arm1-identity-secrets:
 arm1-identity-sources-secrets:
     bootstrap/arm-1/vm-env.sh identity-sources-secrets
 
+# Turnstile before login: the widget's site key and secret from bootstrap/arm-1 state; Vault copies, then the Secret (needs an OCI CLI session)
+[group('laptop: arm-1')]
+arm1-turnstile-secrets:
+    bootstrap/arm-1/vm-env.sh turnstile-secrets
+
 # authentik Secrets from the Vault only, after a rebuild (needs an OCI CLI session)
 [group('laptop: arm-1')]
 arm1-restore-secrets:

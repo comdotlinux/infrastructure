@@ -31,6 +31,7 @@ PostgreSQL database run by CloudNativePG, and nothing of it ever costing money.
 | SSH via Cloudflare Access for the owner, both VMs; break-glass recipes         | in use since 2026-12-14; public port 22 closed (applied 2026-12-14, filtered from outside) ([docs/ssh-access.md](docs/ssh-access.md))            |
 | Restore test of the authentik database                                         | run from the laptop (2026-12-14): latest backup restored into a test cluster, `check` PASS, test cluster removed                                 |
 | Sign-in buttons only (Apple, GitHub, Google), admin login, apps (step 6)       | in progress: laptop part (tested with stubs) and `stacks/identity` built, neither run ([docs/identity.md](docs/identity.md))                     |
+| Cloudflare Turnstile before the login buttons and the admin login              | planned: widget, `turnstile-secrets` (stubs only) and captcha stage built, none run ([docs/identity.md](docs/identity.md))                       |
 
 ## Architecture
 
@@ -49,7 +50,7 @@ flowchart LR
       cfd2[cloudflared authentik<br/>applied, post-quantum<br/>to Cloudflare's edge] --> ak[authentik<br/>stacks/authentik: applied]
       ak --> cnpg[(CloudNativePG<br/>PostgreSQL 18<br/>applied)]
       traefik --> apps[apps, OIDC with authentik<br/>planned]
-      demo[OIDC demo app, Google, GitHub, Apple sources,<br/>buttons-only login, admin-login flow<br/>stacks/identity: built, not applied]
+      demo[OIDC demo app, Google, GitHub, Apple sources,<br/>buttons-only login, admin-login flow,<br/>Turnstile captcha stage<br/>stacks/identity: built, not applied]
       cfd2 -.->|OIDC demo route| demo
       cfd3[cloudflared arm-1-ci<br/>applied] --> sshd[sshd :22<br/>CI key, loopback only]
       cfd3 -.->|k3s API: helm, applied| k3s
@@ -69,6 +70,8 @@ flowchart LR
   gha -.->|authentik API, stacks/identity: built, not applied| cf2
   cnpg -.->|Barman backups, applied| os
   user([Visitors]) --> cf2[Cloudflare tunnel] --> cfd2
+  user -.->|login page loads the widget<br/>planned| ts[Cloudflare Turnstile<br/>widget: bootstrap/arm-1, planned]
+  ak -.->|siteverify, planned| ts
   gha -.->|SSH, k3s API: Access service token| cf3[Cloudflare tunnel + Access] -.-> cfd3
   dev -.->|SSH: Access passkey or email PIN<br/>in use| cf4[Cloudflare tunnels + Access] -.-> cfd3
   cf4 -.-> cfd1
@@ -135,12 +138,12 @@ scripts/arm1-kube.sh                  k3s API through tunnel and Access for a Di
 bootstrap/state/                      laptop: state bucket, S3 key user, OIDC trust, Vault secret store, authentik backup bucket and alarms
 bootstrap/state/github-env.sh         laptop: sets and rotates the production environment secrets
 bootstrap/micro-1/                    laptop + VM: tunnel, DNS, Digger backend
-bootstrap/arm-1/                      laptop + VM: CI tunnel, Access service token, CI key on arm-1, authentik tunnel and Secrets
+bootstrap/arm-1/                      laptop + VM: CI tunnel, Access service token, CI key on arm-1, authentik tunnel, Turnstile widget and Secrets
 stacks/oci/                           pipeline: VMs, network, quotas, budget (milestone 1)
 stacks/k3s/                           pipeline: k3s on arm-1 over SSH, containerd AppArmor profile (+ self-tests)
 stacks/platform/                      pipeline: cert-manager, CloudNativePG operator, Barman plugin (applied)
 stacks/authentik/                     pipeline: PostgreSQL 18 (CloudNativePG), backups, authentik, cloudflared (applied)
-stacks/identity/                      pipeline: Google, GitHub and Apple sources (the only login buttons), admin-login flow, login title and look (brand CSS), footer link (corner ribbon), OIDC demo app and its Deployment (built, not applied)
+stacks/identity/                      pipeline: Google, GitHub and Apple sources (the only login buttons), admin-login flow, Turnstile before both logins, login title and look (brand CSS), footer link (corner ribbon), OIDC demo app and its Deployment (built, not applied)
 ```
 
 `bootstrap/` is applied once from the owner's laptop and is never run by the
