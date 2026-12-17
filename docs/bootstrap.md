@@ -511,3 +511,53 @@ Run on 2026-12-13: `bootstrap/state` 13 added and 1 changed (`github_ci`), the e
 subscription confirmed, `bootstrap/arm-1` 3 added, `authentik-secrets` created the
 10 Vault secrets, applied the 6 Secrets and labelled the namespace, and `check`
 printed all match.
+
+## Laptop backup and a new laptop
+
+The laptop may hold files, but nothing may exist only there.
+`bootstrap/keepass.sh` copies every laptop-only file into one KeePassXC database
+and restores the files on a new machine. The files are the eight files in
+`~/.config/infrastructure/` listed [above](#files-in-configinfrastructure) and the
+encrypted local state of the three bootstrap stacks:
+`bootstrap/state/terraform.tfstate`, `bootstrap/micro-1/terraform.tfstate` and
+`bootstrap/arm-1/terraform.tfstate`, in the main checkout (they are gitignored, so a
+worktree has none). Each file is an attachment of its own entry in the group
+`infrastructure`. The entry has the name of the file; the three state entries are
+`bootstrap-state.tfstate`, `bootstrap-micro-1.tfstate` and
+`bootstrap-arm-1.tfstate`. The `.tfstate.backup` files are not copied: nothing here
+uses them.
+
+- `INFRA_KDBX`: the path of the database. The default is
+  `$INFRA_CONFIG_DIR/infrastructure.kdbx`. If the database is somewhere else, put
+  `export INFRA_KDBX=/path/to/infrastructure.kdbx` in the shell profile. Without the
+  file, the script stops with "set INFRA_KDBX to your .kdbx".
+- `INFRA_KDBX_YUBIKEY`: optional, for example `2` or `2:<serial>`. Every
+  `keepassxc-cli` call then gets `-y` for YubiKey challenge-response.
+- The script reads the master password once, without echo, and gives it to each
+  `keepassxc-cli` call on stdin. The password never goes into an argument list, the
+  environment or the output.
+
+| Recipe            | What it does                                                                                                                       |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `keepass-store`   | imports each file that exists (`attachment-import -f` replaces the old copy); a missing file is reported and skipped               |
+| `keepass-restore` | writes each missing file with mode 600; an identical file is `same`; it never overwrites a file that differs and then exits 1      |
+| `keepass-check`   | compares each file with its copy, byte for byte, without printing them: `match`, `differs`, `local only`, `kdbx only` or `missing` |
+
+Steps:
+
+1. Create the database once:
+   `keepassxc-cli db-create -p "$INFRA_CONFIG_DIR/infrastructure.kdbx"`, or at the
+   path in `INFRA_KDBX`. Optionally, add YubiKey challenge-response in the KeePassXC
+   GUI and set `INFRA_KDBX_YUBIKEY`.
+2. Run `just keepass-store` after every change to a file above. Also run it after
+   every `just state apply`, `just micro1 apply` and `just arm1 apply`, because each
+   apply changes the state.
+3. Keep the `.kdbx` synced to a place off the laptop.
+4. On a new machine: install the tools ([tooling.md](tooling.md#install)), clone the
+   repository, put the `.kdbx` in place (or set `INFRA_KDBX`), then run
+   `just keepass-restore` and `just keepass-check`. The check must show `match` for
+   every file.
+
+A store that is forgotten after an apply leaves a stale state in the backup.
+`just keepass-check` shows this as `differs`. Tested with a stub `keepassxc-cli`
+only (`bootstrap/keepass.test.sh`); not yet run against the owner's database.
