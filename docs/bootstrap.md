@@ -528,7 +528,7 @@ worktree has none). Each file is an attachment of its own entry in the group
 uses them.
 
 - `INFRA_KDBX`: the path of the database. The default is
-  `$INFRA_CONFIG_DIR/infrastructure.kdbx`. If the database is somewhere else, put
+  `${INFRA_CONFIG_DIR:-$HOME/.config/infrastructure}/infrastructure.kdbx`. If the database is somewhere else, put
   `export INFRA_KDBX=/path/to/infrastructure.kdbx` in the shell profile. Without the
   file, the script stops with "set INFRA_KDBX to your .kdbx".
 - `INFRA_KDBX_YUBIKEY`: optional, for example `2` or `2:<serial>`. Every
@@ -537,16 +537,16 @@ uses them.
   `keepassxc-cli` call on stdin. The password never goes into an argument list, the
   environment or the output.
 
-| Recipe            | What it does                                                                                                                       |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `keepass-store`   | imports each file that exists (`attachment-import -f` replaces the old copy); a missing file is reported and skipped               |
-| `keepass-restore` | writes each missing file with mode 600; an identical file is `same`; it never overwrites a file that differs and then exits 1      |
-| `keepass-check`   | compares each file with its copy, byte for byte, without printing them: `match`, `differs`, `local only`, `kdbx only` or `missing` |
+| Recipe            | What it does                                                                                                                                                                        |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `keepass-store`   | imports each file that differs from its copy (`attachment-import -f`) and prints `added`, `updated` or `unchanged`; a missing file is skipped; an empty file is skipped and exits 1 |
+| `keepass-restore` | writes each missing file with mode 600; an identical file is `same`; it never overwrites a file (or symlink) that differs, and a failed export is reported; both exit 1             |
+| `keepass-check`   | compares each file with its copy, byte for byte, without printing them: `match`, `differs`, `local only`, `kdbx only` or `missing`                                                  |
 
 Steps:
 
 1. Create the database once:
-   `keepassxc-cli db-create -p "$INFRA_CONFIG_DIR/infrastructure.kdbx"`, or at the
+   `keepassxc-cli db-create -p "${INFRA_CONFIG_DIR:-$HOME/.config/infrastructure}/infrastructure.kdbx"`, or at the
    path in `INFRA_KDBX`. Optionally, add YubiKey challenge-response in the KeePassXC
    GUI and set `INFRA_KDBX_YUBIKEY`.
 2. Run `just keepass-store` after every change to a file above. Also run it after
@@ -559,5 +559,11 @@ Steps:
    every file.
 
 A store that is forgotten after an apply leaves a stale state in the backup.
-`just keepass-check` shows this as `differs`. Tested with a stub `keepassxc-cli`
+`just keepass-check` shows this as `differs`. A copy that `store` replaced can be
+recovered from the entry's history in the KeePassXC GUI.
+
+Lock or close the KeePassXC GUI before a run, so that the GUI does not keep or save
+an older copy of the database. Every `keepassxc-cli` call unlocks the database again:
+up to 24 unlocks for `store` and up to 13 for `restore` or `check`. With a YubiKey,
+each unlock may need a touch. Tested with a stub `keepassxc-cli`
 only (`bootstrap/keepass.test.sh`); not yet run against the owner's database.
