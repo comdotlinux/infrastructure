@@ -124,6 +124,23 @@ break-glass-open *args:
 break-glass-close *args:
     scripts/break-glass-ssh.sh close "$@"
 
+# --- laptop-only files to and from KeePassXC (docs/bootstrap.md) ---
+
+# Import every laptop-only file into $INFRA_KDBX; run after every change and every bootstrap apply
+[group('laptop: keepass')]
+keepass-store:
+    bootstrap/keepass.sh store
+
+# Export the files from $INFRA_KDBX on a new machine (mode 600; never overwrites a file that differs)
+[group('laptop: keepass')]
+keepass-restore:
+    bootstrap/keepass.sh restore
+
+# Compare each local file with its copy in $INFRA_KDBX: match, differs, local only, kdbx only
+[group('laptop: keepass')]
+keepass-check:
+    bootstrap/keepass.sh check
+
 # --- micro-1: laptop only ---
 
 # tofu in bootstrap/micro-1 (tunnel, DNS), e.g. `just micro1 plan`
