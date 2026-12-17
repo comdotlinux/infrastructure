@@ -27,7 +27,7 @@ buttons-only login page and `akadmin`'s `admin-login` flow).
   `/cdn-cgi/trace` ([authentik.md](authentik.md#post-quantum)), shown as a ribbon
   across the top-right corner by the default brand's custom CSS
   ([Default brand](#default-brand-login-look-and-corner-ribbon)).
-- The same custom CSS gives every flow page a calm look: a CSS gradient backdrop
+- The same custom CSS gives every flow page a calm look: a plain colour backdrop
   instead of the forest photo, a frosted card without the authentik logo, and large
   rounded buttons. The login card's heading is "Welcome", the flow's title
   ([The login flow's title](#the-login-flows-title)). Light or dark follows the user's theme setting in authentik, else
@@ -433,8 +433,8 @@ answers it. No hostname in the code.
 Every flow page (the login page, `admin-login`, consent and error pages) gets its
 look from the default brand's custom CSS, CSS only, no images and no web fonts:
 
-- The forest photo is replaced by a blue and teal gradient with a faint dot grid:
-  pale in the light theme, navy in the dark theme.
+- The forest photo is replaced by one plain colour, no gradient and no pattern:
+  pale (`#eef3f9`) in the light theme, navy (`#111a2e`) in the dark theme.
 - The card is 25rem wide with 2rem padding, rounded and frosted (translucent with a
   blur), without the authentik logo; "Powered by authentik" stays in the footer.
 - The Apple, GitHub and Google buttons: full width, 3.25rem high, rounded, bold
@@ -914,7 +914,7 @@ stop.
    wrong password and an unknown username show the same error.
 2. The default login page: three full-width buttons Apple, GitHub, Google with their
    names, one per row; no username field, no password field, no links under the
-   card; the corner ribbon as before; the gradient backdrop, no logo on the card.
+   card; the corner ribbon as before; the plain colour backdrop, no logo on the card.
 3. The `admin-login` page shows the ribbon and the same look.
 4. GitHub, Apple and Google sign-in for the linked non-admin user work as before.
 5. The admin and user interfaces look unchanged, the user Settings, Details tab
