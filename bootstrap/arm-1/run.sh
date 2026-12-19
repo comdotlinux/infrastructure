@@ -8,6 +8,7 @@
 #                                        TF_VAR_auth_hostname, TF_VAR_owner_ssh_hostname,
 #                                        TF_VAR_owner_email, TF_VAR_owner_idp_ids,
 #                                        TF_VAR_oidc_demo_hostname,
+#                                        TF_VAR_pgadmin_hostname,
 #                                        ARM1_SSH, optionally ARM1_CI_USER
 #   $INFRA_CONFIG_DIR/cloudflare-token   API token, mode 600; see docs/bootstrap.md for
 #                                        the permissions this directory needs

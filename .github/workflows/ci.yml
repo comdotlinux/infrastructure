@@ -42,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dir: [bootstrap/state, bootstrap/micro-1, bootstrap/arm-1, stacks/oci, stacks/k3s, stacks/platform, stacks/authentik, stacks/identity]
+        dir: [bootstrap/state, bootstrap/micro-1, bootstrap/arm-1, stacks/oci, stacks/k3s, stacks/platform, stacks/authentik, stacks/identity, stacks/pgadmin]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
