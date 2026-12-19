@@ -254,6 +254,10 @@ owner's password manager, never on arm-1: the cluster holds only its hash.
 both keys into its captcha stage ([identity.md](identity.md#turnstile-before-login)).
 Not yet made.
 
+pgAdmin's Secrets are in namespace `pgadmin`, made by `vm-env.sh pgadmin-secrets`
+(recipe `just arm1-pgadmin-secrets`), with Vault names `authentik-pgadmin-*`; table
+and rotation in [pgadmin.md](pgadmin.md#secrets). Not yet made.
+
 ### Rotation for authentik
 
 Each recipe updates the Vault copy in the same step as the working copy:
@@ -334,8 +338,10 @@ page, section Vault: "All master encryption keys protected by software are free"
 total Always Free secrets (across any number of vaults)" and "40 secret versions of
 any given secret (including up to 20 in some form of active use and 20 pending
 deletion)". Virtual private vaults are not included. Step 4 of milestone 2 adds 10
-secrets, 10 of 150. Each rotation adds one version of the secrets it changes; a secret
-near 20 versions needs its old versions scheduled for deletion first.
+secrets, 10 of 150; with step 6, the GitHub and Apple sources, Turnstile and pgAdmin
+the items of `bootstrap/arm-1/vm-env.sh` make 27 of 150. Each rotation adds one
+version of the secrets it changes; a secret near 20 versions needs its old versions
+scheduled for deletion first.
 
 ### Names
 

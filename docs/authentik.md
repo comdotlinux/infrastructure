@@ -202,7 +202,7 @@ Checked on 2026-12-14:
   `kex=X25519MLKEM768` for a post-quantum capable client, `kex=X25519` for a client
   limited to classical key exchange.
 - cloudflared to authentik, inside the node: plain HTTP, reachable from the
-  cloudflared pods only ([Network policies](#network-policies)).
+  cloudflared and Traefik pods only ([Network policies](#network-policies)).
 
 ## Network policies
 
@@ -213,12 +213,15 @@ pods, so kubelet probes pass (Kubernetes docs, "Network Policies").
 
 - `default-deny-ingress`: no ingress to any pod of the namespace.
 - `authentik-server-from-cloudflared`: the server pods accept TCP 9000 from the
-  cloudflared pods only.
+  cloudflared pods and from the Traefik pods in `kube-system`
+  (`app.kubernetes.io/name=traefik`), which call the embedded outpost for pgAdmin's
+  forward auth (`stacks/pgadmin`, [pgadmin.md](pgadmin.md)).
 - `authentik-db-ingress`: the database pods accept TCP 5432 from authentik pods, TCP
   8000 and 5432 from the CloudNativePG operator in `cnpg-system` (CloudNativePG docs,
-  networking: "the operator can reach every cluster pod on ports 8000 and 5432"), and
-  anything from pods of the same cluster. The Barman Cloud sidecar runs inside the
-  database pod.
+  networking: "the operator can reach every cluster pod on ports 8000 and 5432"),
+  anything from pods of the same cluster, and TCP 5432 from the pgAdmin pod
+  (`app.kubernetes.io/name=pgadmin` in namespace `pgadmin`). The Barman Cloud sidecar
+  runs inside the database pod.
 - `authentik-egress`: the authentik server and worker pods
   (`app.kubernetes.io/name=authentik`) may connect to DNS (UDP and TCP 53 to the
   `k8s-app=kube-dns` pods in `kube-system`), to the database pods on TCP 5432, and to
@@ -349,7 +352,8 @@ Every command that runs on arm-1 goes over the owner's SSH session with
 
 - No public endpoint. The Services `authentik-db-rw`, `authentik-db-ro` and
   `authentik-db-r` are `ClusterIP`, and the policy `authentik-db-ingress` admits only
-  authentik, the operator and the cluster's own pods.
+  authentik, the operator, the cluster's own pods and the pgAdmin pod
+  ([pgadmin.md](pgadmin.md)).
 - Database `authentik`, owned by the role `authentik` (password: Secret
   `authentik-db-owner`, Vault `authentik-db-owner-password`). The superuser `postgres`
   has no network password (`enableSuperuserAccess: false`); it logs in only through
@@ -369,20 +373,32 @@ Every command that runs on arm-1 goes over the owner's SSH session with
 
   The `kubectl cnpg psql` plugin does the same (`kubectl exec` with `psql` as
   `postgres` in the primary pod, CloudNativePG docs "Launching psql"), so it is not
-  installed.
-- A local client on the laptop, through SSH and `kubectl port-forward`; both ends
-  listen on loopback only:
+  installed. Used on 2026-12-19 to create the pgAdmin roles
+  ([pgadmin.md](pgadmin.md#postgresql-roles)).
+- A local client on the laptop (psql, pgcli), through an SSH port forward straight to
+  the ClusterIP of `authentik-db-rw`. The laptop end listens on loopback only; the IP
+  stays in a shell variable:
 
   ```sh
-  ssh -L 15432:127.0.0.1:15432 "$ARM1_SSH" \
-    sudo k3s kubectl -n authentik port-forward service/authentik-db-rw 15432:5432
-  # second terminal; psql asks for the password of the role authentik
+  source ~/.config/infrastructure/arm-1.vars
+  ip=$(ssh "$ARM1_SSH" "sudo k3s kubectl -n authentik get svc authentik-db-rw -o jsonpath='{.spec.clusterIP}'")
+  ssh -N -L "15432:$ip:5432" "$ARM1_SSH"
+  # second terminal; the client asks for the password of the role authentik
   psql "host=127.0.0.1 port=15432 dbname=authentik user=authentik sslmode=require"
   ```
 
-  `sslmode=require` because the server certificate names the Service, not
-  `127.0.0.1`. Needs TCP forwarding allowed in arm-1's sshd (the OpenSSH default).
-  Not yet tried.
+  The password of the role `authentik` is in Secret `authentik-db-owner` (key
+  `password`) and in the Vault (`authentik-db-owner-password`). `sslmode=require`
+  because the server certificate names the Service, not `127.0.0.1`. Needs TCP
+  forwarding allowed in arm-1's sshd (the OpenSSH default). The connection starts on
+  the node itself, which the network policies do not block
+  ([Network policies](#network-policies)). Tested on 2026-12-19: three probes with
+  `pg_isready`, then the owner's pgcli session.
+
+  Do not use `kubectl port-forward` for this: it exits on any TCP reset
+  (`error: lost connection to pod`). pgcli opens a second, short-lived connection and
+  closes it abruptly, which ends the forward and the main session with it (seen on
+  2026-12-19).
 - Cluster and backup status:
 
   ```sh
@@ -451,7 +467,8 @@ back as in [Disaster recovery](#disaster-recovery).
   stack is applied again. It does not write the others: run `identity-secrets` and
   `identity-sources-secrets` with Enter at every prompt (Vault copies) and
   `turnstile-secrets` (from `bootstrap/arm-1` state) before the next plan of
-  `stacks/identity`.
+  `stacks/identity`, and `pgadmin-secrets` with Enter at the prompt before the next
+  plan of `stacks/pgadmin` ([pgAdmin](pgadmin.md#rebuild)).
 - Database: restore from the bucket with CloudNativePG's recovery bootstrap, as the
   [Restore test](#restore-test) does into a separate cluster; that restore ran and
   passed on 2026-12-14. Restoring over the live cluster is not yet written or tried.
@@ -606,8 +623,7 @@ the public hostname, TOTP enrolled).
   gunicorn's first worker applies it at start-up, and the tunnel starts only after the
   release is ready; a second worker serving earlier is not excluded.
 - Upgrades of the chart and of PostgreSQL minor versions.
-- The access commands above: psql through `kubectl exec`, `create_recovery_key` in
-  the worker, the MFA menu path.
+- The access commands above: `create_recovery_key` in the worker, the MFA menu path.
 - The security contexts of server and worker (`runAsNonRoot` as user 1000, no
   privilege escalation, no capabilities, `RuntimeDefault` seccomp) on the real pods;
   checked by rendering the chart only. Namespace `authentik` enforces Pod Security

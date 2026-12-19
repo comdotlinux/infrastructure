@@ -105,6 +105,12 @@ variable "oidc_demo_hostname" {
   sensitive   = true
 }
 
+variable "pgadmin_hostname" {
+  description = "Public hostname of pgAdmin of stacks/pgadmin, for example pgadmin.example.org. Same zone; through the authentik tunnel to Traefik, authentik forward-auth in front, no Access application."
+  type        = string
+  sensitive   = true
+}
+
 variable "team_name" {
   description = "Zero Trust team name (the <team> of <team>.cloudflareaccess.com); cloudflared checks the Access token against it."
   type        = string

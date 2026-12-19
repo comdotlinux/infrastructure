@@ -42,3 +42,13 @@ projects:
     opentofu: true
     apply_requirements: [mergeable, undiverged]
     depends_on: [authentik]
+
+  # pgAdmin 4 in namespace pgadmin behind authentik's embedded outpost, Traefik forward
+  # auth (docs/pgadmin.md). Talks to authentik's API with the token in Secret
+  # pgadmin/pgadmin-authentik-token; needs the namespace and Secrets that the owner
+  # creates with bootstrap/arm-1/vm-env.sh pgadmin-secrets.
+  - name: pgadmin
+    dir: stacks/pgadmin
+    opentofu: true
+    apply_requirements: [mergeable, undiverged]
+    depends_on: [authentik]

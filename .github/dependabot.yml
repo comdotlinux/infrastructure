@@ -19,6 +19,7 @@ updates:
       - /stacks/platform
       - /stacks/authentik
       - /stacks/identity
+      - /stacks/pgadmin
     schedule:
       interval: weekly
     cooldown:
