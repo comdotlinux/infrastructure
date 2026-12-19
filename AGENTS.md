@@ -26,8 +26,9 @@ The rules below always apply. Read the files under "Details" before working on t
   `.tfvars` with real values, `secrets.env` or `.env` files. `.gitignore` covers
   them; check `git status` before every commit.
 - Keep account identifiers out of tracked files: no OCIDs, no VM IPs, no personal
-  email, no real hostnames, no tenancy region. Use variables and placeholders such as
-  `auth.example.org`.
+  email, no real hostnames. Use variables and placeholders such as
+  `auth.example.org`. The Oracle region name is allowed: it does not identify the
+  account.
 - Every OpenTofu variable or output that carries an identifier or secret is
   `sensitive = true`: Digger posts plan output as public pull request comments.
   Known exception: the provider-computed `id` (OCID) of each resource that a plan
