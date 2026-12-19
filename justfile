@@ -12,11 +12,10 @@ arm1_vars := "${INFRA_CONFIG_DIR:-$HOME/.config/infrastructure}/arm-1.vars"
 default:
     @just --list
 
-
 # Oracle Cli Login with default profile and expected region
 [group('laptop: oci-login')]
 oci-login:
-   oci session authenticate --config-file ~/.oci/config --profile-name DEFAULT --auth security_token --region eu-frankfurt-1
+    oci session authenticate --config-file ~/.oci/config --profile-name DEFAULT --auth security_token --region eu-frankfurt-1
 
 # --- checks: offline, no secrets; CI runs the same ---
 
