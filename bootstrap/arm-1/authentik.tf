@@ -4,6 +4,9 @@
 # application: the login page is public and authentik does the authentication.
 # The same tunnel carries the OIDC demo application of stacks/identity on a hostname
 # of its own (milestone 2 step 6); authentik authenticates there too.
+# pgAdmin (stacks/pgadmin) also comes through this tunnel, to Traefik rather than a
+# Service: Traefik's forward-auth middleware sends each request to the authentik
+# embedded outpost first, and sign-in happens on the authentik hostname.
 
 resource "cloudflare_zero_trust_tunnel_cloudflared" "authentik" {
   account_id = var.cloudflare_account_id
@@ -26,6 +29,11 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "authentik" {
         # The OIDC demo application's Service in stacks/identity (namespace oidc-demo).
         hostname = var.oidc_demo_hostname
         service  = "http://oidc-demo.oidc-demo.svc.cluster.local:9009"
+      },
+      {
+        # Traefik in k3s; IngressRoutes of stacks/pgadmin route to the outpost and pgAdmin.
+        hostname = var.pgadmin_hostname
+        service  = "http://traefik.kube-system.svc.cluster.local:80"
       },
       {
         service = "http_status:404"
@@ -52,6 +60,16 @@ resource "cloudflare_dns_record" "oidc_demo" {
   proxied = true
   ttl     = 1
   comment = "OIDC demo application, via the authentik Cloudflare tunnel"
+}
+
+resource "cloudflare_dns_record" "pgadmin" {
+  zone_id = var.cloudflare_zone_id
+  name    = var.pgadmin_hostname
+  type    = "CNAME"
+  content = "${cloudflare_zero_trust_tunnel_cloudflared.authentik.id}.cfargotunnel.com"
+  proxied = true
+  ttl     = 1
+  comment = "pgAdmin, via the authentik Cloudflare tunnel"
 }
 
 data "cloudflare_zero_trust_tunnel_cloudflared_token" "authentik" {

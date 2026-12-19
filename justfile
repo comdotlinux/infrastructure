@@ -5,7 +5,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 set positional-arguments
 
-tofu_dirs := "bootstrap/state bootstrap/micro-1 bootstrap/arm-1 stacks/oci stacks/k3s stacks/platform stacks/authentik stacks/identity"
+tofu_dirs := "bootstrap/state bootstrap/micro-1 bootstrap/arm-1 stacks/oci stacks/k3s stacks/platform stacks/authentik stacks/identity stacks/pgadmin"
 arm1_vars := "${INFRA_CONFIG_DIR:-$HOME/.config/infrastructure}/arm-1.vars"
 
 # List the recipes
@@ -207,6 +207,11 @@ arm1-identity-sources-secrets:
 [group('laptop: arm-1')]
 arm1-turnstile-secrets:
     bootstrap/arm-1/vm-env.sh turnstile-secrets
+
+# pgAdmin: asks for its authentik API token; Vault copies, then namespace pgadmin and its Secrets (needs an OCI CLI session)
+[group('laptop: arm-1')]
+arm1-pgadmin-secrets:
+    bootstrap/arm-1/vm-env.sh pgadmin-secrets
 
 # authentik Secrets from the Vault only, after a rebuild (needs an OCI CLI session)
 [group('laptop: arm-1')]
