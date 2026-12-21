@@ -8,8 +8,9 @@
 #
 #   $INFRA_CONFIG_DIR/arm-1.vars             exports ARM1_SSH (user@host of arm-1),
 #                                            TF_VAR_auth_hostname,
-#                                            TF_VAR_oidc_demo_hostname and optionally
-#                                            ARM1_CI_USER (default ubuntu)
+#                                            TF_VAR_oidc_demo_hostname,
+#                                            TF_VAR_pgadmin_hostname, TF_VAR_owner_email
+#                                            and optionally ARM1_CI_USER (default ubuntu)
 #   $INFRA_CONFIG_DIR/arm-1-ci-ed25519.pub   CI public key, from github-env.sh rotate-key
 #
 # Usage: bootstrap/arm-1/vm-env.sh cloudflared     install or update the tunnel service
@@ -28,12 +29,16 @@
 #        bootstrap/arm-1/vm-env.sh turnstile-secrets  the Turnstile widget's site key and
 #                                                  secret from this stack's state; Vault
 #                                                  copies, then the Secret authentik-turnstile
+#        bootstrap/arm-1/vm-env.sh pgadmin-secrets  asks for the authentik API token of
+#                                                  pgAdmin; Vault copies, then namespace
+#                                                  pgadmin and its Secrets
 #        bootstrap/arm-1/vm-env.sh check           Secrets against their Vault copies,
 #                                                  by hash: match or mismatch per name
 #        bootstrap/arm-1/vm-env.sh status          service, CI key, sshd user limits,
 #                                                  names of the authentik Secrets
 #
-# authentik-secrets, restore-secrets, identity-secrets, identity-sources-secrets, turnstile-secrets and check use the owner's OCI CLI session
+# authentik-secrets, restore-secrets, identity-secrets, identity-sources-secrets, turnstile-secrets, pgadmin-secrets
+# and check use the owner's OCI CLI session
 # (~/.local/bin/oci, profile DEFAULT, `oci session authenticate`) for the Oracle Vault
 # from bootstrap/state.
 #
@@ -109,13 +114,20 @@ authentik-apple-private-key authentik authentik-apple Opaque private_key typed'
 # stacks/identity for its captcha stage. Each Vault name is its output name with "_".
 turnstile_items='authentik-turnstile-site-key authentik authentik-turnstile Opaque site_key state
 authentik-turnstile-secret-key authentik authentik-turnstile Opaque secret_key state'
+# pgAdmin (pgadmin-secrets), read by stacks/pgadmin. The "authentik-" prefix keeps them
+# out of the pipeline's Vault policy (bootstrap/state), like the other names here.
+pgadmin_items='authentik-pgadmin-default-email pgadmin pgadmin-bootstrap Opaque PGADMIN_DEFAULT_EMAIL state
+authentik-pgadmin-default-password pgadmin pgadmin-bootstrap Opaque PGADMIN_DEFAULT_PASSWORD once
+authentik-pgadmin-hostname pgadmin pgadmin-hostname Opaque hostname state
+authentik-pgadmin-api-token pgadmin pgadmin-authentik-token Opaque token typed'
 declare -A ns_of secret_of type_of key_of source_of made_by
 item() { ns_of[$1]=$2 secret_of[$1]=$3 type_of[$1]=$4 key_of[$1]=$5 source_of[$1]=$6; }
-names=() identity_names=() sources_names=() turnstile_names=()
+names=() identity_names=() sources_names=() turnstile_names=() pgadmin_names=()
 while read -r -a f; do names+=("${f[0]}") && item "${f[@]}"; done <<<"$vault_items"
 while read -r -a f; do identity_names+=("${f[0]}") && item "${f[@]}" && made_by[${f[0]}]=identity-secrets; done <<<"$identity_items"
 while read -r -a f; do sources_names+=("${f[0]}") && item "${f[@]}" && made_by[${f[0]}]=identity-sources-secrets; done <<<"$sources_items"
 while read -r -a f; do turnstile_names+=("${f[0]}") && item "${f[@]}" && made_by[${f[0]}]=turnstile-secrets; done <<<"$turnstile_items"
+while read -r -a f; do pgadmin_names+=("${f[0]}") && item "${f[@]}" && made_by[${f[0]}]=pgadmin-secrets; done <<<"$pgadmin_items"
 admin_pw=authentik-admin-password
 
 # The owner's OCI CLI with the session from `oci session authenticate`.
@@ -192,6 +204,12 @@ valid() {
     authentik-apple-private-key)
       [[ $2 == "-----BEGIN PRIVATE KEY-----"$'\n'*$'\n'"-----END PRIVATE KEY-----" ]] ||
         die "$1 is not the PEM text of a .p8 file (value not shown)"
+      ;;
+    authentik-pgadmin-hostname)
+      [[ $2 =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "$1 is not a hostname"
+      ;;
+    authentik-pgadmin-default-email)
+      [[ $2 =~ ^[^[:space:]@]+@[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]+$ ]] || die "$1 is not an email address (value not shown)"
       ;;
     authentik-turnstile-site-key | authentik-turnstile-secret-key)
       [[ $2 =~ ^[0-9]x[A-Za-z0-9_-]+$ ]] || die "$1 is not a Turnstile key like 0x4AAA... (value not shown)"
@@ -546,6 +564,27 @@ print("pbkdf2_sha256$1000000$" + salt + "$" + digest)')
     for name in "${turnstile_names[@]}"; do vault_put "$name" "${val[$name]}"; done
     vm_write "${turnstile_names[@]}" | remote "$write_script"
     ;;
+  pgadmin-secrets)
+    # pgAdmin: its login email from arm-1.vars, its first-login password made here once,
+    # its hostname from arm-1.vars and the authentik API token of ci-pgadmin typed at a
+    # prompt (Enter keeps the Vault copy). Vault copies first, then namespace pgadmin and
+    # the Secrets pgadmin-bootstrap, pgadmin-hostname and pgadmin-authentik-token.
+    vault_open
+    declare -A val
+    read_typed "${pgadmin_names[@]}"
+    name=authentik-pgadmin-default-password
+    if [[ -n $(vault_id "$name") ]]; then
+      val[$name]=$(vault_get "$name") || die "cannot read the Vault copy $name"
+    else
+      val[$name]=$(openssl rand -base64 32)
+    fi
+    val[authentik-pgadmin-default-email]=${TF_VAR_owner_email:-}
+    val[authentik-pgadmin-hostname]=${TF_VAR_pgadmin_hostname:-}
+    for name in "${pgadmin_names[@]}"; do valid "$name" "${val[$name]:-}"; done
+    vm_write "${pgadmin_names[@]}" | remote "$write_script" check-only
+    for name in "${pgadmin_names[@]}"; do vault_put "$name" "${val[$name]}"; done
+    vm_write "${pgadmin_names[@]}" | remote "$write_script"
+    ;;
   restore-secrets)
     # Rebuild: every value from its Vault copy, nothing from OpenTofu state, no password.
     vault_open
@@ -570,11 +609,11 @@ print("pbkdf2_sha256$1000000$" + salt + "$" + digest)')
     echo "$ns/$name $key missing"
   fi
 done'
-    hashes=$(for name in "${names[@]}" "${identity_names[@]}" "${sources_names[@]}" "${turnstile_names[@]}"; do
+    hashes=$(for name in "${names[@]}" "${identity_names[@]}" "${sources_names[@]}" "${turnstile_names[@]}" "${pgadmin_names[@]}"; do
       echo "${ns_of[$name]} ${secret_of[$name]} ${key_of[$name]}"
     done | remote "$script")
     bad=0
-    for name in "${names[@]}" "${identity_names[@]}" "${sources_names[@]}" "${turnstile_names[@]}"; do
+    for name in "${names[@]}" "${identity_names[@]}" "${sources_names[@]}" "${turnstile_names[@]}" "${pgadmin_names[@]}"; do
       vm=$(awk -v s="${ns_of[$name]}/${secret_of[$name]}" -v k="${key_of[$name]}" '$1 == s && $2 == k { print $3 }' <<<"$hashes")
       if [[ -n ${made_by[$name]:-} && -z $(vault_id "$name") && $vm == missing ]]; then
         # Before the first run of the subcommand that makes it: not an error.
@@ -641,5 +680,5 @@ echo "sshd user limits:"; sshd -T 2>/dev/null | grep -iE "^(allowusers|allowgrou
 echo "Secrets in namespace authentik (names only):"; k3s kubectl -n authentik get secrets -o name 2>/dev/null || echo "  none"'
     remote "$script" "$ci_user" "$marker"
     ;;
-  *) die "usage: $0 cloudflared | ci-user | remove-ci-key | authentik-secrets | identity-secrets | identity-sources-secrets | turnstile-secrets | restore-secrets | check | status" ;;
+  *) die "usage: $0 cloudflared | ci-user | remove-ci-key | authentik-secrets | identity-secrets | identity-sources-secrets | turnstile-secrets | pgadmin-secrets | restore-secrets | check | status" ;;
 esac

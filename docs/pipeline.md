@@ -32,7 +32,7 @@ is mergeable and not diverged, no apply after merge, no draft pull requests.
 
 ## Projects
 
-`digger.yml` has five projects, each with its own state key in the same bucket and the
+`digger.yml` has six projects, each with its own state key in the same bucket and the
 same state and plan encryption:
 
 - `oci` (`stacks/oci`): VMs, network, quotas, budget. Planned and applied.
@@ -49,6 +49,10 @@ same state and plan encryption:
   application in authentik (authentik provider, public hostname, token from a Secret),
   the demo's Deployment, Service and network policies over the k3s API
   ([identity.md](identity.md)). `depends_on: [authentik]`. Not yet planned.
+- `pgadmin` (`stacks/pgadmin`): pgAdmin 4 behind authentik's embedded outpost through
+  Traefik forward auth; authentik provider, token from a Secret, Deployment, routes
+  and network policies over the k3s API ([pgadmin.md](pgadmin.md)).
+  `depends_on: [authentik]`. Not yet planned.
 
 Before the Digger step, the job installs `cloudflared` (release binary pinned by
 version and SHA-256, the same version as on arm-1) into `$RUNNER_TEMP/bin`, copies
@@ -65,7 +69,7 @@ under cloudflared's names `TUNNEL_SERVICE_TOKEN_ID` and `TUNNEL_SERVICE_TOKEN_SE
 For every other directory each of these variables is an empty string (an expression
 `dir == 'stacks/k3s' && secret || ''` per variable), so the SSH private key and the
 Access service token never reach a `stacks/oci` job. For `stacks/platform`,
-`stacks/authentik` and `stacks/identity` only, a
+`stacks/authentik`, `stacks/identity` and `stacks/pgadmin` only, a
 step before Digger runs `scripts/arm1-kube.sh` from `.trusted`: the k3s API on
 `127.0.0.1:6443` through the tunnel and `KUBE_CONFIG_PATH` for the helm and
 kubernetes providers

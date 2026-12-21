@@ -457,6 +457,8 @@ grep -qx 'authentik-admin-password: Vault only; matches the bootstrap hash' "$tm
   fail "check: GitHub and Apple values not reported as not yet made"
 [[ $(grep -c ': not yet made (turnstile-secrets)$' "$tmp/out") == 2 ]] ||
   fail "check: Turnstile values not reported as not yet made"
+[[ $(grep -c ': not yet made (pgadmin-secrets)$' "$tmp/out") == 4 ]] ||
+  fail "check: pgadmin values not reported as not yet made"
 grep -qE '[0-9a-f]{64}' "$tmp/out" && fail "check printed a hash"
 no_secret_value "check"
 # The owner changed the akadmin password in authentik and wrote a new Vault version.
@@ -852,6 +854,125 @@ FAKE_TS_SECRET=$ts_secret-rotated check 1 "check, Turnstile values match" check
 grep -qE '[0-9a-f]{64}' "$tmp/out" && fail "check printed a hash"
 no_turnstile_secret "check, Turnstile" "$ts_secret-rotated"
 unset FAKE_TS_SITE_KEY FAKE_TS_SECRET
+
+# pgadmin-secrets: the login email and the hostname from arm-1.vars, the first-login
+# password made once, the API token typed; Vault copies first, then namespace pgadmin and
+# three Secrets. pgadmin-bootstrap mixes a "state" and a "once" value.
+pga_vars="$vars TF_VAR_pgadmin_hostname=pgadmin.example.org TF_VAR_owner_email=owner@example.org"
+pga_token=fake-pgadmin-api-token-0123456789
+printf '%s\n' "$pga_token" >"$tmp/pgadmin-in"
+pgadmin_items=$(sed -n "/^pgadmin_items='/,/'\$/p" "$here/vm-env.sh" | sed "s/^pgadmin_items='//; s/'\$//")
+[[ $(grep -c . <<<"$pgadmin_items") == 4 ]] || fail "expected 4 pgadmin items, got: $pgadmin_items"
+grep -v '^authentik-pgadmin-' <<<"$pgadmin_items" | grep -q . && fail "a pgadmin Vault name lacks the authentik-pgadmin- prefix"
+no_pgadmin_value() { # name [value]: no token or password, plain or base64, in an argument list or the output
+  local v w
+  for v in "$pga_token" "$(vault authentik-pgadmin-default-password 2>/dev/null)" "${2:-}"; do
+    [[ -n $v ]] || continue
+    for w in "$v" "$(printf '%s' "$v" | base64 -w0)"; do
+      grep -qF -- "$w" "$log"/*.args && fail "$1: a pgadmin value appeared in an argument list"
+      grep -qF -- "$w" "$tmp/out" && fail "$1: a pgadmin value was printed"
+    done
+  done
+  return 0
+}
+pgadmin_same_as_vault() { # name
+  local name ns secret key
+  while read -r name ns secret _ key _; do
+    [[ $(value "$secret" "$key" "$ns") == "$(vault "$name")" ]] || fail "$1: $ns/$secret/$key differs from Vault $name"
+  done <<<"$pgadmin_items"
+}
+pgadmin_nothing_written() { # name
+  [[ -z $(ls "$FAKE_VAULT") && ! -e $root/k8s/ns/pgadmin ]] || fail "$1: something was written"
+}
+
+reset
+new_vault
+check 1 "pgadmin-secrets, no hostname or email" pgadmin-secrets <"$tmp/pgadmin-in"
+pgadmin_nothing_written "pgadmin-secrets without arm-1.vars values"
+printf '%s TF_VAR_pgadmin_hostname=-bad\n' "$pga_vars" >"$tmp/conf/arm-1.vars"
+check 1 "pgadmin-secrets, bad hostname" pgadmin-secrets <"$tmp/pgadmin-in"
+grep -qF 'authentik-pgadmin-hostname is not a hostname' "$tmp/out" || fail "bad pgadmin hostname: no reason given"
+pgadmin_nothing_written "pgadmin-secrets, bad hostname"
+printf '%s TF_VAR_owner_email=not-an-email\n' "$pga_vars" >"$tmp/conf/arm-1.vars"
+check 1 "pgadmin-secrets, bad email" pgadmin-secrets <"$tmp/pgadmin-in"
+grep -qF 'authentik-pgadmin-default-email is not an email address (value not shown)' "$tmp/out" || fail "bad email: no reason given"
+grep -qF 'not-an-email' "$tmp/out" && fail "bad email: the value was printed"
+pgadmin_nothing_written "pgadmin-secrets, bad email"
+printf '%s\n' "$pga_vars" >"$tmp/conf/arm-1.vars"
+check 1 "pgadmin-secrets, nothing typed, empty vault" pgadmin-secrets </dev/null
+grep -q 'no value for authentik-pgadmin-api-token' "$tmp/out" || fail "pgadmin-secrets: missing token not named"
+pgadmin_nothing_written "pgadmin-secrets without a token"
+
+check 0 "pgadmin-secrets" pgadmin-secrets <"$tmp/pgadmin-in"
+grep -qx 'pod-security.kubernetes.io/enforce=restricted' "$root/k8s/ns/pgadmin" || fail "namespace pgadmin: restricted not enforced"
+[[ $(value pgadmin-bootstrap PGADMIN_DEFAULT_EMAIL pgadmin) == owner@example.org ]] || fail "pgAdmin email wrong"
+[[ $(value pgadmin-bootstrap PGADMIN_DEFAULT_PASSWORD pgadmin | base64 -d | wc -c) == 32 ]] || fail "pgAdmin password is not 32 random bytes"
+[[ $(value pgadmin-hostname hostname pgadmin) == pgadmin.example.org ]] || fail "pgAdmin hostname wrong (no scheme expected)"
+[[ $(value pgadmin-authentik-token token pgadmin) == "$pga_token" ]] || fail "pgadmin-authentik-token Secret wrong"
+pgadmin_same_as_vault "pgadmin-secrets"
+while read -r name ns secret _ key _; do
+  [[ $(versions "$name") == 1 ]] || fail "Vault $name: not exactly one version"
+  [[ $(<"$FAKE_VAULT/$name/description") == "$secret/$key in namespace $ns on arm-1, bootstrap/arm-1/vm-env.sh" ]] ||
+    fail "Vault $name: description wrong"
+done <<<"$pgadmin_items"
+[[ $(ls "$root/k8s/pgadmin/secret") == $'pgadmin-authentik-token\npgadmin-bootstrap\npgadmin-hostname' ]] ||
+  fail "pgadmin-secrets wrote other Secrets in namespace pgadmin"
+[[ ! -e $root/k8s/ns/authentik ]] || fail "pgadmin-secrets touched namespace authentik"
+[[ ! -e $log/restarts ]] || fail "pgadmin-secrets restarted cloudflared"
+no_pgadmin_value "pgadmin-secrets"
+
+pga_password=$(value pgadmin-bootstrap PGADMIN_DEFAULT_PASSWORD pgadmin)
+check 0 "pgadmin-secrets again, Enter keeps the token" pgadmin-secrets </dev/null
+pgadmin_same_as_vault "pgadmin-secrets again"
+while read -r name _; do
+  [[ $(versions "$name") == 1 ]] || fail "Vault $name: a new version without a change"
+done <<<"$pgadmin_items"
+[[ $(value pgadmin-bootstrap PGADMIN_DEFAULT_PASSWORD pgadmin) == "$pga_password" ]] || fail "pgAdmin password replaced on a second run"
+no_pgadmin_value "pgadmin-secrets again"
+
+# A new email in arm-1.vars: a new Vault version and the Secret replaced, the password kept.
+printf '%s TF_VAR_owner_email=new-owner@example.org\n' "$pga_vars" >"$tmp/conf/arm-1.vars"
+check 0 "pgadmin-secrets, new email" pgadmin-secrets </dev/null
+[[ $(versions authentik-pgadmin-default-email) == 2 && $(value pgadmin-bootstrap PGADMIN_DEFAULT_EMAIL pgadmin) == new-owner@example.org ]] ||
+  fail "new email is not a second Vault version and the Secret"
+[[ $(versions authentik-pgadmin-default-password) == 1 && $(value pgadmin-bootstrap PGADMIN_DEFAULT_PASSWORD pgadmin) == "$pga_password" ]] ||
+  fail "pgAdmin password changed with the email"
+pgadmin_same_as_vault "pgadmin-secrets, new email"
+printf '%s\n' "$pga_vars" >"$tmp/conf/arm-1.vars"
+check 0 "pgadmin-secrets, email back" pgadmin-secrets </dev/null
+
+# This vault holds only the pgadmin values: check exits 1 for the authentik-secrets lines.
+check 1 "check, pgadmin values match" check
+[[ $(grep -c '^authentik-pgadmin-.*: match$' "$tmp/out") == 4 ]] || fail "check: not 4 pgadmin matches: $(cat "$tmp/out")"
+grep -qE '[0-9a-f]{64}' "$tmp/out" && fail "check printed a hash"
+no_pgadmin_value "check, pgadmin"
+sed -i "s/^  PGADMIN_DEFAULT_PASSWORD: .*/  PGADMIN_DEFAULT_PASSWORD: $(printf other | base64 -w0)/" "$root/k8s/pgadmin/secret/pgadmin-bootstrap"
+check 1 "check, pgAdmin password changed on arm-1" check
+grep -qx 'authentik-pgadmin-default-password: mismatch' "$tmp/out" || fail "check: pgAdmin password mismatch not reported"
+tokens=$(versions authentik-pgadmin-api-token)
+printf '%s-rotated\n' "$pga_token" >"$tmp/pgadmin-token2"
+check 1 "pgadmin-secrets, password differs on arm-1" pgadmin-secrets <"$tmp/pgadmin-token2"
+grep -q 'differs from the Vault copy; nothing written' "$tmp/out" || fail "pgadmin-secrets: no reason given for the refusal"
+[[ $(versions authentik-pgadmin-api-token) == "$tokens" ]] || fail "a refused pgadmin-secrets run added a Vault version"
+
+# Vault copies present, arm-1 Secrets gone (a rebuilt VM): Enter rebuilds them.
+reset
+check 0 "pgadmin-secrets, Enter on a rebuilt arm-1" pgadmin-secrets </dev/null
+pgadmin_same_as_vault "pgadmin-secrets, rebuilt arm-1"
+grep -qx 'pod-security.kubernetes.io/enforce=restricted' "$root/k8s/ns/pgadmin" || fail "rebuild: namespace pgadmin not restricted"
+[[ $(value pgadmin-bootstrap PGADMIN_DEFAULT_PASSWORD pgadmin) == "$pga_password" ]] || fail "rebuild: not the original pgAdmin password"
+[[ $(versions authentik-pgadmin-default-password) == 1 && $(versions authentik-pgadmin-api-token) == 1 ]] || fail "rebuild: a new Vault version"
+no_pgadmin_value "pgadmin-secrets, rebuilt arm-1"
+# The password's Vault copy is gone while the Secret still exists: a new password would
+# be made, so the run is refused and nothing is written.
+mv "$FAKE_VAULT/authentik-pgadmin-default-password" "$tmp/pgadmin-password.moved"
+cp "$root/k8s/pgadmin/secret/pgadmin-bootstrap" "$tmp/pgadmin-bootstrap.before"
+check 1 "pgadmin-secrets, refused, password Vault copy gone" pgadmin-secrets </dev/null
+grep -q 'differs from the Vault copy; nothing written' "$tmp/out" || fail "pgadmin-secrets: no reason given for the refusal"
+[[ ! -e $FAKE_VAULT/authentik-pgadmin-default-password ]] || fail "a refused pgadmin-secrets run created a Vault copy"
+cmp -s "$root/k8s/pgadmin/secret/pgadmin-bootstrap" "$tmp/pgadmin-bootstrap.before" || fail "pgadmin-bootstrap changed by a refused run"
+mv "$tmp/pgadmin-password.moved" "$FAKE_VAULT/authentik-pgadmin-default-password"
+printf '%s\n' "$vars" >"$tmp/conf/arm-1.vars"
 
 check 1 "unknown subcommand" install
 

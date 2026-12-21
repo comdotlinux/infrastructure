@@ -278,10 +278,21 @@ resource "kubernetes_manifest" "server_from_cloudflared" {
     spec = {
       podSelector = { matchLabels = { "app.kubernetes.io/name" = "authentik", "app.kubernetes.io/component" = "server" } }
       policyTypes = ["Ingress"]
-      ingress = [{
-        from  = [{ podSelector = { matchLabels = { "app.kubernetes.io/name" = "cloudflared" } } }]
-        ports = [{ port = 9000, protocol = "TCP" }]
-      }]
+      ingress = [
+        {
+          from  = [{ podSelector = { matchLabels = { "app.kubernetes.io/name" = "cloudflared" } } }]
+          ports = [{ port = 9000, protocol = "TCP" }]
+        },
+        # Traefik, for the embedded outpost: forward auth and the /outpost.goauthentik.io/
+        # route of stacks/pgadmin. The same pods are public through cloudflared anyway.
+        {
+          from = [{
+            namespaceSelector = { matchLabels = { "kubernetes.io/metadata.name" = "kube-system" } }
+            podSelector       = { matchLabels = { "app.kubernetes.io/name" = "traefik" } }
+          }]
+          ports = [{ port = 9000, protocol = "TCP" }]
+        },
+      ]
     }
   }
 }
@@ -310,6 +321,15 @@ resource "kubernetes_manifest" "db_ingress" {
         },
         {
           from = [{ podSelector = { matchLabels = { "cnpg.io/cluster" = local.db } } }]
+        },
+        # pgAdmin (stacks/pgadmin): this database's opt-in. Its pod only, not the whole
+        # namespace; members sign in with their own PostgreSQL roles.
+        {
+          from = [{
+            namespaceSelector = { matchLabels = { "kubernetes.io/metadata.name" = "pgadmin" } }
+            podSelector       = { matchLabels = { "app.kubernetes.io/name" = "pgadmin" } }
+          }]
+          ports = [{ port = 5432, protocol = "TCP" }]
         },
       ]
     }

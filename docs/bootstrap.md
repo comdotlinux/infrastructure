@@ -17,7 +17,7 @@ purpose only:
 | `import-stack-oci.sh`  | one-time `tofu import` of the existing resources, with their OCIDs                    |
 | `micro-1.vars`         | exports Cloudflare ids, team name, two hostnames, owner email, OTP IdP id, SSH        |
 | `cloudflare-token`     | Cloudflare API token (permissions below), mode 600                                    |
-| `arm-1.vars`           | exports Cloudflare ids, team name, five hostnames, owner email, OTP IdP id, SSH       |
+| `arm-1.vars`           | exports Cloudflare ids, team name, six hostnames, owner email, OTP IdP id, SSH        |
 | `arm-1-ci-ed25519.pub` | CI public key for arm-1; the private key is never kept on the laptop                  |
 
 The Cloudflare API token needs, for `bootstrap/micro-1`: Account, Cloudflare Tunnel,
@@ -298,11 +298,17 @@ tunnel worked from the laptop, and sshd logged the login as coming from 127.0.0.
   `authentik_turnstile_secret_key`, which `turnstile-secrets` copies to the Vault and
   to Secret `authentik/authentik-turnstile`, read again on every run like the tunnel
   token. See [identity.md](identity.md#turnstile-before-login).
+- `authentik.tf` and `vm-env.sh pgadmin-secrets` (laptop; not yet applied or run): a
+  third route in the `authentik` tunnel, the pgAdmin hostname to
+  `http://traefik.kube-system.svc.cluster.local:80`, its DNS record, and namespace
+  `pgadmin` with its Secrets and Vault copies (login email and first-login password,
+  hostname, the authentik API token). See [pgadmin.md](pgadmin.md).
 
 `arm-1.vars` exports `TF_VAR_cloudflare_account_id`, `TF_VAR_cloudflare_zone_id`,
 `TF_VAR_team_name` (the Zero Trust team name), `TF_VAR_ssh_hostname`,
 `TF_VAR_kube_hostname`, `TF_VAR_auth_hostname` (authentik, in the same zone),
 `TF_VAR_oidc_demo_hostname` (the OIDC demo of step 6, same zone; [identity.md](identity.md)),
+`TF_VAR_pgadmin_hostname` (pgAdmin, same zone; [pgadmin.md](pgadmin.md)),
 `TF_VAR_owner_ssh_hostname`, `TF_VAR_owner_email` and `TF_VAR_owner_idp_ids` (a JSON
 list of the Access identity provider ids allowed for the owner's SSH: passkeys and
 one-time PIN; [ssh-access.md](ssh-access.md)),
@@ -475,8 +481,8 @@ Two more subcommands use the Vault copies:
 - `vm-env.sh restore-secrets`: after a rebuild of arm-1, writes the Secrets of
   `authentik-secrets` from their Vault copies only. It reads nothing from OpenTofu
   state and asks for no password. The Secrets of `identity-secrets`,
-  `identity-sources-secrets` and `turnstile-secrets` come back by running those again
-  (Enter at every prompt keeps the Vault copies).
+  `identity-sources-secrets`, `turnstile-secrets` and `pgadmin-secrets` come back by
+  running those again (Enter at every prompt keeps the Vault copies).
 - `vm-env.sh check`: compares each Secret value on arm-1 with its Vault copy by
   SHA-256 and prints one line per Vault name: `match`, `mismatch`, `no Vault copy` or
   `no working copy`. The akadmin password has no working copy: its line says whether
