@@ -318,7 +318,9 @@ resource "kubernetes_manifest" "proto_pgadmin" {
     apiVersion = "traefik.io/v1alpha1"
     kind       = "Middleware"
     metadata   = { name = "pgadmin-proto", namespace = local.namespace }
-    spec       = { headers = { customRequestHeaders = { "X-Forwarded-Proto" = "https" } } }
+    # Port too: pgAdmin's ProxyFix (PROXY_X_PORT_COUNT = 1) would take Traefik's 80, and
+    # its CSRF check then rejects every request ("referrer does not match the host").
+    spec = { headers = { customRequestHeaders = { "X-Forwarded-Proto" = "https", "X-Forwarded-Port" = "443" } } }
   }
 }
 
