@@ -354,17 +354,22 @@ or GitHub secrets.
 ## Owner access from the laptop (kubectl, Lens)
 
 Port 6443 stays closed; the API is reached through the owner's SSH session.
+Both recipes call `scripts/arm1-kubeconfig.sh`, tested with stubs in
+`scripts/arm1-kubeconfig.test.sh`.
 
-1. `just arm1-kubeconfig` copies `/etc/rancher/k3s/k3s.yaml` to `~/.kube/arm-1.yaml`
-   (mode 600). It is the k3s admin client certificate: cluster admin, never in the
-   repository. Its server is `https://127.0.0.1:6443`, valid for the certificate, so
-   it needs no edit. A failed copy keeps the previous file. Run it again after k3s
-   rotates its certificates (kubectl then reports an expired or unknown certificate).
-   The file sits on the laptop disk: keep the disk encrypted.
-2. `just arm1-kube-tunnel` forwards `127.0.0.1:6443` to the API until Ctrl-C; keep its
-   terminal open. It exits at once if local port 6443 is already taken.
-3. kubectl: `KUBECONFIG=~/.kube/arm-1.yaml kubectl get nodes`. Lens: add the
+1. `just arm1-kube-tunnel` copies `/etc/rancher/k3s/k3s.yaml` to `~/.kube/arm-1.yaml`
+   (mode 600) if that file is missing, then forwards `127.0.0.1:6443` to the API until
+   Ctrl-C; keep its terminal open. If local port 6443 is already in use, it says so
+   and exits 0 without a second tunnel.
+2. kubectl: `KUBECONFIG=~/.kube/arm-1.yaml kubectl get nodes`. Lens: add the
    kubeconfig file `~/.kube/arm-1.yaml`.
+3. `just arm1-kubeconfig` copies the file again. Run it after k3s rotates its
+   certificates (kubectl then reports an expired or unknown certificate).
+
+The file is the k3s admin client certificate: cluster admin, never in the repository,
+never printed. Its server is `https://127.0.0.1:6443`, valid for the certificate, so
+it needs no edit; a copy with another server is refused. A failed copy keeps the
+previous file. The file sits on the laptop disk: keep the disk encrypted.
 
 ## What is public
 

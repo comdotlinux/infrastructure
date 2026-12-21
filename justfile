@@ -243,17 +243,15 @@ arm1-github-rotate-token:
 arm1-kubectl *args:
     source "{{ arm1_vars }}"; ssh "$ARM1_SSH" sudo k3s kubectl "$(printf '%q ' "$@")"
 
-# Copy arm-1's k3s kubeconfig (cluster admin) to ~/.kube/arm-1.yaml, mode 600, for kubectl or Lens (docs/k3s.md).
-# Written to a temporary file first: a failed copy keeps the previous file.
+# Copy arm-1's k3s kubeconfig (cluster admin) to ~/.kube/arm-1.yaml again, mode 600; a failed copy keeps the old file (docs/k3s.md)
 [group('laptop: arm-1')]
 arm1-kubeconfig:
-    source "{{ arm1_vars }}"; mkdir -p ~/.kube; umask 077; t="$(mktemp ~/.kube/arm-1.yaml.XXXXXX)"; ssh -o ControlPath=none "$ARM1_SSH" sudo cat /etc/rancher/k3s/k3s.yaml > "$t"; mv "$t" ~/.kube/arm-1.yaml
+    scripts/arm1-kubeconfig.sh fetch
 
-# Kubernetes API of arm-1 on 127.0.0.1:6443 through SSH, for ~/.kube/arm-1.yaml; runs until Ctrl-C.
-# Own connection (ControlPath=none): with a shared master, -N -L hands off and exits.
+# kubectl or Lens: copy ~/.kube/arm-1.yaml if missing, then SSH tunnel to 127.0.0.1:6443 until Ctrl-C; exits if 6443 is taken
 [group('laptop: arm-1')]
 arm1-kube-tunnel:
-    source "{{ arm1_vars }}"; ssh -N -o ControlPath=none -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 6443:127.0.0.1:6443 "$ARM1_SSH"
+    scripts/arm1-kubeconfig.sh tunnel
 
 # authentik on http://127.0.0.1:19000 through SSH and a port-forward (first login, docs/authentik.md)
 [group('laptop: arm-1')]
