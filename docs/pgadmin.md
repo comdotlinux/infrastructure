@@ -368,7 +368,7 @@ In this order.
    the Secrets, or the Digger plan fails.
 
    ```sh
-   ~/.local/bin/oci session authenticate     # profile DEFAULT; lasts about an hour
+   just oci-login                            # profile DEFAULT; lasts about an hour
    just arm1-pgadmin-secrets                 # paste the key of ci-pgadmin-api
    ```
 
