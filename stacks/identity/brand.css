@@ -1,4 +1,4 @@
-/* Flow pages (login, admin-login): a CSS backdrop instead of the photo, a frosted
+/* Flow pages (login, admin-login): a plain colour backdrop instead of the photo, a frosted
    card, the login buttons, and the footer link to /cdn-cgi/trace as a ribbon across
    the top-right corner. Light by default, dark when authentik's theme is dark.
    Brand CSS reaches the whole UI, admin and user interface included, so every
@@ -27,30 +27,17 @@
    - dark theme source icons come as white dark.svg files, so no icon filter here. */
 
 /* Backdrop: flow.css paints the flow background (the photo) on body::before, in a
-   cascade layer and only on wide screens. This unlayered rule wins at every width. */
+   cascade layer and only on wide screens. This unlayered rule wins at every width.
+   One plain colour, no gradient and no pattern. */
 body:has(ak-flow-executor)::before {
   background-color: #eef3f9;
-  background-image:
-    radial-gradient(rgba(15, 23, 42, 0.06) 1px, transparent 1.5px),
-    radial-gradient(38rem 30rem at 50% 38%, rgba(56, 189, 248, 0.18), transparent 70%),
-    radial-gradient(60rem 42rem at 92% -10%, rgba(45, 212, 191, 0.2), transparent 70%),
-    radial-gradient(52rem 38rem at -8% 110%, rgba(99, 102, 241, 0.12), transparent 70%),
-    linear-gradient(160deg, #f6f9fc 0%, #eef3f9 55%, #e4ecf5 100%);
-  background-size: 1.5rem 1.5rem, cover, cover, cover, cover;
-  background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
-  background-attachment: fixed;
+  background-image: none;
 }
 
 /* authentik resolves the theme (user choice, else prefers-color-scheme) into
    data-theme on the html element. */
 html[data-theme="dark"] body:has(ak-flow-executor)::before {
-  background-color: #0b1120;
-  background-image:
-    radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1.5px),
-    radial-gradient(38rem 30rem at 50% 38%, rgba(56, 189, 248, 0.22), transparent 70%),
-    radial-gradient(60rem 42rem at 92% -10%, rgba(45, 212, 191, 0.24), transparent 70%),
-    radial-gradient(52rem 38rem at -8% 110%, rgba(99, 102, 241, 0.18), transparent 70%),
-    linear-gradient(160deg, #111a2e 0%, #0b1120 55%, #070b15 100%);
+  background-color: #111a2e;
 }
 
 /* Narrow screens: authentik covers the backdrop with a plain page colour. */
