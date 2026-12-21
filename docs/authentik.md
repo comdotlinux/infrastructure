@@ -295,7 +295,8 @@ source ~/.config/infrastructure/arm-1.vars
 ```
 
 Every command that runs on arm-1 goes over the owner's SSH session with
-`sudo k3s kubectl`; nothing needs a kubeconfig on the laptop or a new tool.
+`sudo k3s kubectl`. For kubectl or Lens on the laptop instead, see
+[k3s.md](k3s.md#owner-access-from-the-laptop-kubectl-lens).
 
 ### authentik login and recovery
 
