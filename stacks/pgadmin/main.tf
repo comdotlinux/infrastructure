@@ -233,6 +233,9 @@ resource "kubernetes_manifest" "deployment" {
               { name = "PGADMIN_DEFAULT_PASSWORD", valueFrom = { secretKeyRef = { name = "pgadmin-bootstrap", key = "PGADMIN_DEFAULT_PASSWORD" } } },
               # Port 80 needs root; the pod runs as 5050.
               { name = "PGADMIN_LISTEN_PORT", value = tostring(local.port) },
+              # IPv4 only: on [::] the peer is ::ffff:10.42.x.x, which never matches the
+              # IPv4 entry in WEBSERVER_TRUSTED_PROXIES, so every login fails.
+              { name = "PGADMIN_LISTEN_ADDRESS", value = "0.0.0.0" },
               { name = "PGADMIN_DISABLE_POSTFIX", value = "true" },
               { name = "PGADMIN_CONFIG_SERVER_MODE", value = "true" },
               # The user is the email in authentik's header, accepted only from a
