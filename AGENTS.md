@@ -82,7 +82,7 @@ The project must never cost money.
 ## Details
 
 - [Pipeline](docs/pipeline.md): Digger flow, guards, what is untested; workflows, `scripts/`.
-- [Bootstrap](docs/bootstrap.md): laptop-only steps, `run.sh`, import; `bootstrap/`.
+- [Bootstrap](docs/bootstrap.md): laptop-only steps, `run.sh`, import, KeePassXC backup (`bootstrap/keepass.sh`); `bootstrap/`.
 - [Secrets and rotation](docs/secrets-and-rotation.md): pipeline secrets, `github-env.sh`.
 - [Repository hardening](docs/repository-hardening.md): GitHub settings and known gaps.
 - [k3s](docs/k3s.md): `stacks/k3s`, k3s config, arm-1 firewall rules, kubeconfig, upgrades.

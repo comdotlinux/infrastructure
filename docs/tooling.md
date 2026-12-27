@@ -30,7 +30,9 @@ called by its path, as CI, Digger and the other docs do.
    checkout once: `mise trust`.
 2. `mise install --locked`: installs exactly what `mise.lock` records and fails if a
    tool or platform is missing from it, instead of resolving a version.
-3. `just --list` shows the recipes by group. Arguments after a recipe name pass
+3. Not in `mise.toml`: KeePassXC 2.8.0 (`keepassxc-cli`) from the system package
+   manager, for the `laptop: keepass` recipes ([bootstrap.md](bootstrap.md#laptop-backup-and-a-new-laptop)).
+4. `just --list` shows the recipes by group. Arguments after a recipe name pass
    through unchanged, for example `just state plan -out=state.tfplan`.
 
 After changing a version in `mise.toml`, run `mise lock --platform linux-x64` and
@@ -46,8 +48,8 @@ same tool (OpenTofu, gitleaks, actionlint, zizmor), the versions are identical;
   every OpenTofu directory; no state is read), `gitleaks` and `iac-scan` (checkov
   through `uvx`). Not in `just`: CI's offline check of relative Markdown links, which
   stays inline in `ci.yml`.
-- **laptop: state**, **laptop: micro-1**, **laptop: arm-1**, **laptop: ssh**: the
-  owner's commands from [bootstrap.md](bootstrap.md) and
+- **laptop: state**, **laptop: micro-1**, **laptop: arm-1**, **laptop: ssh**,
+  **laptop: keepass**: the owner's commands from [bootstrap.md](bootstrap.md) and
   [ssh-access.md](ssh-access.md). They read `~/.config/infrastructure/` (or
   `INFRA_CONFIG_DIR`). Every recipe that runs `tofu` through a `run.sh` wrapper needs
   the state passphrase; the `vm-env.sh` recipes need SSH to the VM, the `arm1-*`
