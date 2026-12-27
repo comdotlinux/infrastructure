@@ -40,6 +40,10 @@ digest together), which `main.tf` reads. It cannot read pins in HCL locals.
 2. Read the release notes, then comment `digger plan` as the owner and go on with
    step 2 above.
 
+- Handle one pull request per stack at a time. Digger locks a stack for the first open
+  pull request that changes it, also when the guard then refuses the run; the others
+  for that stack, yours included, wait until it is merged or closed, or until you
+  comment `digger unlock` on it.
 - The authentik chart and server image come in one pull request. If only one of them
   moves, the plan fails (precondition in `stacks/authentik/main.tf`); wait for the
   other.
