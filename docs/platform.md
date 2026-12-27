@@ -38,9 +38,10 @@ Order: the plugin's release depends on cert-manager. In `digger.yml` the project
 `k3s` first. It does not run `k3s` otherwise; the cluster must exist before the first
 `platform` plan.
 
-Upgrade: change a version in `stacks/platform/main.tf` in a pull request. The plan
-shows the release updated; the apply upgrades it with `helm upgrade`. For
-cert-manager, change the digest with the version ([Chart integrity](#chart-integrity)).
+Upgrade: Dependabot opens a pull request for cert-manager (`stacks/platform/images.yaml`,
+[pipeline.md](pipeline.md#dependabot-pull-requests)). For the two CloudNativePG charts,
+change the version in `stacks/platform/main.tf` by hand. The plan shows the release
+updated; the apply upgrades it with `helm upgrade`.
 
 ## How the job reaches the Kubernetes API
 

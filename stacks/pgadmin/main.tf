@@ -72,8 +72,7 @@ locals {
     ] : "${db.namespace}-${db.cluster}" => db
   }
 
-  # Upstream 9.20, multi-arch index: linux/amd64, arm64.
-  pgadmin_image = "docker.io/dpage/pgadmin4:9.20@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077"
+  pgadmin_image = yamldecode(file("${path.module}/images.yaml")).pgadmin.image
 
   # The authentik server pods serve the embedded outpost on Service port 80 (pod 9000).
   outpost_url = "http://authentik-server.authentik.svc.cluster.local:80"

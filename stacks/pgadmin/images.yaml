@@ -1,0 +1,9 @@
+# Image pins, read by main.tf and updated by Dependabot (.github/dependabot.yml). Its
+# docker ecosystem reads only YAML files with apiVersion and kind; their values do not matter.
+# It finds a pin by its `image:` key and moves tag and digest together.
+apiVersion: v1
+kind: ImagePins
+
+# Digest of the multi-arch index: linux/amd64, arm64.
+pgadmin:
+  image: docker.io/dpage/pgadmin4:9.20@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077

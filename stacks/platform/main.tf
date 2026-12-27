@@ -7,16 +7,17 @@
 #
 # One replica each, modest requests and memory limits: one small node. No CPU limits,
 # so a busy operator is slowed by its neighbours, not throttled at a fixed share.
-# Upgrade: change a chart version below; the next apply upgrades the release.
+# Upgrade: cert-manager in images.yaml (Dependabot), the other two chart versions below;
+# the next apply upgrades the release.
 
 provider "helm" {}
 
 locals {
-  # Upstream releases on 2026-12-13, every image multi-arch with linux/arm64.
-  cert_manager_version = "v1.21.3" # cert-manager v1.21.3
-  # OCI manifest digest of the chart at that tag; Helm refuses the chart if the tag
-  # points elsewhere (docs/platform.md, "Chart integrity").
-  cert_manager_digest  = "sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240"
+  # `repository:tag@digest` of the cert-manager chart.
+  cert_manager = regex("^[^:]+:(?P<tag>[^@]+)@(?P<digest>.+)$", yamldecode(file("${path.module}/images.yaml")).cert_manager_chart.image)
+
+  # Upstream releases on 2026-12-13, every image multi-arch with linux/arm64. Not in
+  # images.yaml: they come from an HTTP repository, which Dependabot does not watch here.
   cnpg_chart_version   = "0.30.0" # CloudNativePG operator 1.31.0
   barman_chart_version = "0.9.0"  # Barman Cloud Plugin v0.16.0
 }
@@ -26,8 +27,8 @@ locals {
 resource "helm_release" "cert_manager" {
   name             = "cert-manager"
   repository       = "oci://quay.io/jetstack/charts"
-  chart            = "cert-manager@${local.cert_manager_digest}"
-  version          = local.cert_manager_version
+  chart            = "cert-manager@${local.cert_manager.digest}"
+  version          = local.cert_manager.tag
   namespace        = "cert-manager"
   create_namespace = true
 

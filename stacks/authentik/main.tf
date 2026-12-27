@@ -15,15 +15,11 @@ locals {
   namespace = "authentik"
   db        = "authentik-db"
 
-  # Upstream releases on 2026-12-13, every image with linux/arm64.
-  authentik_version = "2026.11.0"
-  # OCI manifest of the chart at that version; its chart layer is the archive with
-  # sha256 7717d892...ef360 that charts.goauthentik.io lists.
-  authentik_chart_digest = "sha256:fa303d033d4e32b27f291f222cdca76082126edcb4e7fbafa7d0f394a70881e5"
-  authentik_image_digest = "sha256:2621c13c611ef730d1c8bbc807bd4d7e2e786738347352f1c9cc05dcbd005398"
-  # authentik 2026.11 documents PostgreSQL 14 to 18 (docs/platform.md).
-  postgres_image    = "ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:1c9eaa2c2ac01df8deb789cd992f50d5814fa5b47e97e9ee83849638bd62c93f"
-  cloudflared_image = "docker.io/cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254"
+  images = yamldecode(file("${path.module}/images.yaml"))
+  # Named parts of a `repository:tag@digest` pin.
+  pin             = "^(?P<repository>[^:]+):(?P<tag>[^@]+)@(?P<digest>.+)$"
+  authentik_chart = regex(local.pin, local.images.authentik_chart.image)
+  authentik_image = regex(local.pin, local.images.authentik_server.image)
 
   # Container level for authentik server and worker; the chart has no global key for it.
   authentik_container_security = {
@@ -89,7 +85,7 @@ resource "kubernetes_manifest" "db" {
     metadata   = { name = local.db, namespace = local.namespace }
     spec = {
       instances             = 1
-      imageName             = local.postgres_image
+      imageName             = local.images.postgres.image
       enableSuperuserAccess = false
       # The owner's password from a Secret made by bootstrap/arm-1/vm-env.sh (with a Vault
       # copy), so CloudNativePG makes no -app Secret of its own.
@@ -135,17 +131,17 @@ resource "kubernetes_manifest" "daily_backup" {
 resource "helm_release" "authentik" {
   name       = "authentik"
   repository = "oci://ghcr.io/goauthentik/helm-charts"
-  chart      = "authentik@${local.authentik_chart_digest}"
-  version    = local.authentik_version
+  chart      = "authentik@${local.authentik_chart.digest}"
+  version    = local.authentik_chart.tag
   namespace  = local.namespace
   timeout    = 900
 
   values = [yamlencode({
     global = {
       image = {
-        repository = "ghcr.io/goauthentik/server"
-        tag        = local.authentik_version
-        digest     = local.authentik_image_digest
+        repository = local.authentik_image.repository
+        tag        = local.authentik_image.tag
+        digest     = local.authentik_image.digest
       }
       env = concat(
         [for e in local.secret_env : { name = e[0], valueFrom = { secretKeyRef = { name = e[1], key = e[2] } } }],
@@ -198,6 +194,13 @@ resource "helm_release" "authentik" {
   })]
 
   depends_on = [kubernetes_manifest.db]
+
+  lifecycle {
+    precondition {
+      condition     = local.authentik_chart.tag == local.authentik_image.tag
+      error_message = "authentik_chart and authentik_server in images.yaml must have the same version."
+    }
+  }
 }
 
 # --- Public tunnel ------------------------------------------------------------------
@@ -225,7 +228,7 @@ resource "kubernetes_manifest" "cloudflared" {
           }
           containers = [{
             name  = "cloudflared"
-            image = local.cloudflared_image
+            image = local.images.cloudflared.image
             # --post-quantum: post-quantum key agreement only, as for arm-1-ci.
             args = ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "run", "--post-quantum"]
             env = [{

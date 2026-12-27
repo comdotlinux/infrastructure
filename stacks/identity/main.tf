@@ -76,8 +76,7 @@ locals {
   demo_port      = 9009
   base_url       = trimsuffix(data.kubernetes_secret_v1.authentik_env.data["AUTHENTIK_WEB__BASE_URL"], "/")
 
-  # Upstream 2.7.1 (2026-09-07), multi-arch index: linux/amd64, arm64, arm/v6, arm/v7.
-  demo_image = "ghcr.io/beryju/oidc-test-client:2.7.1@sha256:285e474974a92809ff12fd9e41b621a3bd4470bf4a275ef8c9b4503670d7ac43"
+  demo_image = yamldecode(file("${path.module}/images.yaml")).demo.image
 }
 
 # --- System settings: footer link --------------------------------------------------

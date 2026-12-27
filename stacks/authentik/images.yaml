@@ -1,0 +1,21 @@
+# Image and chart pins, read by main.tf and updated by Dependabot (.github/dependabot.yml). Its
+# docker ecosystem reads only YAML files with apiVersion and kind; their values do not matter.
+# It finds a pin by its `image:` key and moves tag and digest together.
+apiVersion: v1
+kind: ImagePins
+
+# OCI manifest of the chart. Must be the same version as authentik_server: main.tf
+# refuses the plan otherwise.
+authentik_chart:
+  image: ghcr.io/goauthentik/helm-charts/authentik:2026.11.0@sha256:fa303d033d4e32b27f291f222cdca76082126edcb4e7fbafa7d0f394a70881e5
+
+authentik_server:
+  image: ghcr.io/goauthentik/server:2026.11.0@sha256:2621c13c611ef730d1c8bbc807bd4d7e2e786738347352f1c9cc05dcbd005398
+
+# authentik 2026.11 documents PostgreSQL 14 to 18 (docs/platform.md); Dependabot
+# ignores new majors.
+postgres:
+  image: ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:1c9eaa2c2ac01df8deb789cd992f50d5814fa5b47e97e9ee83849638bd62c93f
+
+cloudflared:
+  image: docker.io/cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
