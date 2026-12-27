@@ -14,6 +14,7 @@ mkdir -p "$tmp/bin" "$tmp/conf" "$log" "$vm"
 cat >"$tmp/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$LOG/ssh.args"
+[[ $1 != -n ]] || shift
 while [[ $1 == -o ]]; do shift 2; done
 shift # host
 cd "$FAKE_VM" && HOME=$FAKE_VM exec bash -c "$*"
@@ -33,6 +34,15 @@ cat >"$tmp/bin/wl-copy" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$LOG/wl-copy.args"
 EOF
+# One line of $FAKE_STATES per call; `drop` is an SSH connection that fails.
+cat >"$tmp/bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$LOG/systemctl.args"
+state=$(sed -n "$(grep -c . "$LOG/systemctl.args")p" <<<"$FAKE_STATES")
+[[ $state != drop ]] || exit 255
+echo "${state:-activating}"
+EOF
+printf '#!/usr/bin/env bash\n' >"$tmp/bin/sleep"
 chmod +x "$tmp/bin/"*
 printf 'export MICRO1_SSH=user@vm.example.org TF_VAR_digger_hostname=digger.example.org\n' \
   >"$tmp/conf/micro-1.vars"
@@ -193,13 +203,16 @@ deploy() { # expected-exit name
 deploy_remote='set -euo pipefail; mkdir -p "$HOME/$0"; cd "$HOME/$0"
 [[ -f secrets.env ]] || { echo "no secrets.env on the VM" >&2; exit 1; }
 tar -x -f - -C "$HOME/$0"
-sudo docker compose --env-file secrets.env up -d --wait --wait-timeout 180
-sudo docker compose --env-file secrets.env ps --format "table {{.Service}}\t{{.State}}\t{{.Status}}"'
+sudo docker compose --env-file secrets.env pull --quiet
+sudo systemd-run --quiet --no-block --unit="$1" --service-type=oneshot --property=RemainAfterExit=yes --property="ExecStartPre=/bin/sleep 3" --working-directory="$PWD" docker compose --env-file secrets.env up -d --wait --wait-timeout 180'
 
 reset
-deploy 0 "deploy, clean checkout at origin/main"
-want="-o ControlPath=none user@vm.example.org bash -c $(printf '%q' "$deploy_remote") infrastructure/bootstrap/micro-1"
-[[ $(<"$log/ssh.args") == "$want" ]] || fail "deploy ssh call: $(<"$log/ssh.args")"
+export FAKE_STATES=$'activating\ndrop\nactive'
+deploy 0 "deploy, clean checkout at origin/main, SSH drops during the restart"
+unit=$(grep -oE 'micro1-deploy-[0-9]+' "$log/systemctl.args" | sort -u)
+want="-o ControlPath=none user@vm.example.org bash -c $(printf '%q' "$deploy_remote") infrastructure/bootstrap/micro-1 $unit"
+[[ $(<"$log/ssh.args") == "$want"$'\n'* ]] || fail "deploy ssh call: $(<"$log/ssh.args")"
+[[ $(grep -c . "$log/systemctl.args") == 3 ]] || fail "deploy did not poll until active"
 copied=$(cd "$vm" && echo *)
 [[ $copied == "access-policy.rego compose.yml install-policy.sh secrets.env" ]] || fail "files on the VM: $copied"
 for f in compose.yml install-policy.sh access-policy.rego; do
@@ -207,10 +220,18 @@ for f in compose.yml install-policy.sh access-policy.rego; do
     fail "$f on the VM is not the blob of origin/main"
 done
 [[ -x $vm/install-policy.sh ]] || fail "install-policy.sh not executable on the VM"
-want=$'docker compose --env-file secrets.env up -d --wait --wait-timeout 180\ndocker compose --env-file secrets.env ps --format table {{.Service}}\\t{{.State}}\\t{{.Status}}'
+want=$'docker compose --env-file secrets.env pull --quiet\n'"systemd-run --quiet --no-block --unit=$unit --service-type=oneshot --property=RemainAfterExit=yes --property=ExecStartPre=/bin/sleep 3 --working-directory=$vm docker compose --env-file secrets.env up -d --wait --wait-timeout 180"$'\ndocker compose --env-file secrets.env ps --format table {{.Service}}\\t{{.State}}\\t{{.Status}}'
 [[ $(<"$log/sudo.args") == "$want" ]] || fail "deploy ran on the VM: $(<"$log/sudo.args")"
 cmp -s "$tmp/before" "$vm/secrets.env" || fail "deploy changed secrets.env"
 grep -q 'POSTGRES_PASSWORD\|pg-pass' "$tmp/out" && fail "deploy printed a secret"
+
+reset
+FAKE_STATES=$'activating\nfailed' deploy 1 "deploy, restart failed on the VM"
+grep -q "is 'failed', see: sudo journalctl -u micro1-deploy-" "$tmp/out" || fail "no hint for the failed restart"
+
+reset
+FAKE_STATES='' deploy 1 "deploy, restart never finishes"
+[[ $(grep -c . "$log/systemctl.args") == 60 ]] || fail "deploy did not stop after 60 polls"
 
 reset
 echo '# local edit' >>"$src/compose.yml"
