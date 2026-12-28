@@ -104,6 +104,14 @@ resource "kubernetes_manifest" "db" {
     }
   }
 
+  # An apply that changes the image restarts PostgreSQL: succeed only when it is back.
+  wait {
+    condition {
+      type   = "Ready"
+      status = "True"
+    }
+  }
+
   depends_on = [kubernetes_manifest.object_store]
 }
 
@@ -254,6 +262,10 @@ resource "kubernetes_manifest" "cloudflared" {
         }
       }
     }
+  }
+
+  wait {
+    rollout = true
   }
 
   depends_on = [helm_release.authentik]

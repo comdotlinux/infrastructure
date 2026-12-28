@@ -575,6 +575,10 @@ resource "kubernetes_manifest" "oidc_demo_deployment" {
       }
     }
   }
+
+  wait {
+    rollout = true
+  }
 }
 
 # The tunnel route of bootstrap/arm-1 points at oidc-demo.oidc-demo.svc:9009.

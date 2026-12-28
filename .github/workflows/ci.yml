@@ -168,4 +168,4 @@ jobs:
         with:
           persist-credentials: false
       - name: checkov
-        run: pipx run checkov==3.4.14 --directory . --framework terraform --quiet --compact
+        run: pipx run checkov==3.4.20 --directory . --framework terraform --quiet --compact

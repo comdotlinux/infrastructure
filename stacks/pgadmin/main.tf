@@ -196,6 +196,10 @@ resource "kubernetes_manifest" "deployment" {
   # use the application (core_default_app_access).
   depends_on = [authentik_policy_binding.pgadmin_users]
 
+  wait {
+    rollout = true
+  }
+
   manifest = {
     apiVersion = "apps/v1"
     kind       = "Deployment"
