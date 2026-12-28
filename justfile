@@ -80,10 +80,10 @@ workflow-lint:
 gitleaks:
     gitleaks git --redact --no-banner -v .
 
-# checkov 3.4.14 on the OpenTofu code
+# checkov 3.4.20 on the OpenTofu code
 [group('checks')]
 iac-scan:
-    uvx checkov@3.4.14 --directory . --framework terraform --quiet --compact
+    uvx checkov@3.4.20 --directory . --framework terraform --quiet --compact
 
 # --- state and stacks/oci: laptop only, need the state passphrase ---
 
