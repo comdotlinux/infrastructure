@@ -42,7 +42,7 @@ the script runs again, when the version, a sum, the script or the hostname chang
    has a 10-second request timeout. A failing command prints
    `install-k3s: failed at line <n>`, counted from the first line sent on stdin.
 
-Pins in `stacks/k3s/main.tf`: k3s `v1.37.3+k3s1` (stable channel on 2026-12-13). The
+Pins in `stacks/k3s/main.tf`: k3s `v1.37.4+k3s1` (stable channel on 2026-12-29). The
 binary's sum is the `k3s-arm64` line of the release's `sha256sum-arm64.txt`, equal
 to the hash of the downloaded file. The installer's sum is the hash of `install.sh`
 downloaded at that tag.

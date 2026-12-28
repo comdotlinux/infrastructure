@@ -58,8 +58,8 @@ state_run="${STATE_RUN_SH:-$here/../state/run.sh}"
 
 # cloudflared release binary, pinned by version and SHA-256 (from the GitHub release
 # notes). Same version as the micro-1 image.
-cf_version=2026.12.0
-cf_sha256=113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373
+cf_version=2026.12.2
+cf_sha256=4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947
 
 [[ -r "$conf/arm-1.vars" ]] || die "missing $conf/arm-1.vars"
 # shellcheck source=/dev/null

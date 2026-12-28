@@ -3,7 +3,7 @@
 # Versions match the pins in .github/workflows/ci.yml where CI pins the same tool.
 [tools]
 just = "1.59.0"
-opentofu = "1.13.10"                  # ci.yml: setup-opentofu tofu_version
+opentofu = "1.13.14"                  # ci.yml: setup-opentofu tofu_version
 gitleaks = "8.30.1"                   # ci.yml: gitleaks VERSION
 actionlint = "1.7.12"                 # ci.yml: actionlint VERSION
 zizmor = "1.33.1"                     # ci.yml: zizmor-action version

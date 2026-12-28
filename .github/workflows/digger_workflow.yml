@@ -158,8 +158,8 @@ jobs:
       # on PATH.
       - name: cloudflared and arm1-ssh.sh for arm-1
         env:
-          VERSION: 2026.12.0
-          SHA256: 55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef
+          VERSION: 2026.12.2
+          SHA256: 758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2
         run: |
           bin="$RUNNER_TEMP/bin"
           install -d "$bin"
@@ -198,7 +198,7 @@ jobs:
           # Pinned by SHA, so the CLI version cannot be derived from the ref.
           digger-version: v0.6.157
           setup-opentofu: true
-          opentofu-version: 1.13.10
+          opentofu-version: 1.13.14
         env:
           GITHUB_CONTEXT: ${{ toJson(github) }}
           GITHUB_TOKEN: ${{ github.token }}
