@@ -358,8 +358,9 @@ In this order.
    4. Open the user `ci-pgadmin`, tab **Roles**, **Add to existing role**:
       `pgadmin-iac`.
    5. **Directory**, **Tokens and App passwords**, **Create**: identifier
-      `ci-pgadmin-api`, user `ci-pgadmin`, intent **API**, expiring on, **Expires on**
-      365 days from today. Copy the key. It goes into `just arm1-pgadmin-secrets` and
+      `ci-pgadmin-api`, user `ci-pgadmin`, intent **API**, expiring on. For the 365
+      days, follow [Token lifetime](identity.md#token-lifetime): authentik ignores
+      **Expires on** for API tokens. Copy the key. It goes into `just arm1-pgadmin-secrets` and
       nowhere else.
 2. **`arm-1.vars`**: add `export TF_VAR_pgadmin_hostname=pgadmin.example.org` (the real
    hostname, same zone as the authentik hostname). `TF_VAR_owner_email` is already
