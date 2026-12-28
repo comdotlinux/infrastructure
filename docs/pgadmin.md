@@ -98,7 +98,7 @@ proxied CNAME for the hostname.
 ## pgAdmin settings
 
 The image is pinned by the digest of its multi-arch index
-(`local.pgadmin_image` in `stacks/pgadmin/main.tf`).
+(`stacks/pgadmin/images.yaml`).
 
 Every `PGADMIN_CONFIG_*` value is written verbatim as Python into `config_distro.py`
 by the image's entrypoint (`pkg/docker/entrypoint.sh`); only `true` and `false` are
@@ -487,11 +487,10 @@ database is set by their PostgreSQL role.
 
 ## Image updates
 
-Dependabot does not update image pins in HCL. The owner checks for a new pgAdmin
-release by hand, as for cloudflared: on a new release, resolve the digest of the
-multi-arch index (not of the arm64 image), put tag and digest into
-`local.pgadmin_image` in a pull request, and read the release notes for changes to
-the webserver authentication settings. pgAdmin's CVE history is why the image is
+Dependabot opens a pull request for a new tag or digest of the pin in
+`stacks/pgadmin/images.yaml` ([pipeline.md](pipeline.md#dependabot-pull-requests)).
+Before applying it, read the release notes for changes to the webserver
+authentication settings. pgAdmin's CVE history is why the image is
 pinned by digest and reachable only after authentik sign-in.
 
 ## Rotation

@@ -13,7 +13,8 @@
 #        bootstrap/micro-1/vm-env.sh set-hostname       hostname from micro-1.vars, restart
 #        bootstrap/micro-1/vm-env.sh deploy             copy compose.yml and the policy files
 #                                                       from this checkout (clean, at
-#                                                       origin/main), then up -d --wait
+#                                                       origin/main), pull, then up -d
+#                                                       --wait as a systemd job on the VM
 #
 # The GitHub App values stay empty until the App exists; see docs/pipeline.md.
 set -euo pipefail
@@ -150,17 +151,38 @@ echo "organisation: $org"'
     head=$(git -C "$here" rev-parse HEAD)
     main=$(git -C "$here" rev-parse origin/main)
     [[ $head == "$main" ]] || die "HEAD ${head:0:12} is not origin/main ${main:0:12}"
-    # Runs on the VM: $0 directory, the tar archive of the files on stdin.
+    # `up` can replace the cloudflared container that carries this SSH session, and a
+    # dropped session could stop compose before it starts the new one. So systemd runs
+    # it on the VM, 3 s later so this session ends first, and the images are pulled
+    # before anything stops.
+    unit="micro1-deploy-$(date +%s)"
+    # Runs on the VM: $0 directory, $1 unit, the tar archive of the files on stdin.
     # shellcheck disable=SC2016 # expanded by the remote shell
     remote='set -euo pipefail; mkdir -p "$HOME/$0"; cd "$HOME/$0"
 [[ -f secrets.env ]] || { echo "no secrets.env on the VM" >&2; exit 1; }
 tar -x -f - -C "$HOME/$0"
-sudo docker compose --env-file secrets.env up -d --wait --wait-timeout 180
-sudo docker compose --env-file secrets.env ps --format "table {{.Service}}\t{{.State}}\t{{.Status}}"'
+sudo docker compose --env-file secrets.env pull --quiet
+sudo systemd-run --quiet --no-block --unit="$1" --service-type=oneshot --property=RemainAfterExit=yes --property="ExecStartPre=/bin/sleep 3" --working-directory="$PWD" docker compose --env-file secrets.env up -d --wait --wait-timeout 180'
     top=$(git -C "$here" rev-parse --show-toplevel)
     prefix=$(git -C "$here" rev-parse --show-prefix)
     git -C "$top" archive --format=tar "$main:${prefix%/}" "${files[@]}" |
-      ssh -o ControlPath=none "$MICRO1_SSH" bash -c "$(printf '%q' "$remote")" "$remote_dir"
+      ssh -o ControlPath=none "$MICRO1_SSH" bash -c "$(printf '%q' "$remote")" "$remote_dir" "$unit"
+    echo "restarting on micro-1 as $unit; SSH can be away for a moment"
+    state=''
+    for _ in {1..60}; do
+      sleep 5
+      # No answer while the tunnel restarts: ask again.
+      state=$(ssh -n -o ControlPath=none -o ConnectTimeout=10 \
+        -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "$MICRO1_SSH" \
+        systemctl show --property=ActiveState --value "$unit") || state=unreachable
+      [[ $state == activating || $state == unreachable ]] || break
+    done
+    [[ $state == active ]] ||
+      die "$unit on micro-1 is '$state', see: sudo journalctl -u $unit (no SSH: docs/ssh-access.md, break-glass)"
+    # shellcheck disable=SC2016 # expanded by the remote shell
+    remote='cd "$HOME/$0" && sudo docker compose --env-file secrets.env ps --format "table {{.Service}}\t{{.State}}\t{{.Status}}"'
+    ssh -n -o ControlPath=none "$MICRO1_SSH" bash -c "$(printf '%q' "$remote")" "$remote_dir" ||
+      echo "vm-env.sh: could not list the services" >&2
     echo "deployed ${head:0:12} to micro-1, all services running or healthy"
     ;;
   *) die "usage: $0 init | copy-ui-password | prepare-app | set-app | install-policy | set-hostname | deploy" ;;

@@ -30,6 +30,33 @@ through Digger on 2026-12-13, with no changes. What has run and what has not:
 Digger settings (`digger.yml`): pull request locks, apply only when the pull request
 is mergeable and not diverged, no apply after merge, no draft pull requests.
 
+### Dependabot pull requests
+
+Dependabot updates the image and OCI chart pins in `stacks/*/images.yaml` (tag and
+digest together), which `main.tf` reads. It cannot read pins in HCL locals.
+
+1. The first Digger run on such a pull request fails in the guard job: Dependabot
+   requested it, not the owner. That is intended.
+2. Read the release notes, then comment `digger plan` as the owner and go on with
+   step 2 above.
+
+- Handle one pull request per stack at a time. Digger locks a stack for the first open
+  pull request that changes it, also when the guard then refuses the run; the others
+  for that stack, yours included, wait until it is merged or closed, or until you
+  comment `digger unlock` on it.
+- The authentik chart and server image come in one pull request. If only one of them
+  moves, the plan fails (precondition in `stacks/authentik/main.tf`); wait for the
+  other.
+- The 7-day cooldown works for Docker Hub images only. ghcr.io and quay.io give
+  Dependabot no publication date, so those updates come at the next weekly run.
+- PostgreSQL: new majors are ignored. A rebuilt image under the same tag also gives a
+  pull request; applying it restarts the database.
+- Not covered, update by hand: the two CloudNativePG charts, k3s, and cloudflared on
+  the arm-1 host and in `digger_workflow.yml`.
+
+Checked on 2026-12-27 with the Dependabot CLI 1.99.0 on a local copy; not yet run on
+GitHub.
+
 ## Projects
 
 `digger.yml` has six projects, each with its own state key in the same bucket and the
