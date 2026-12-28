@@ -195,9 +195,23 @@ As `akadmin` in the admin interface (password and TOTP).
 4. Open the user `ci-identity`, tab **Roles**, **Add to existing role**:
    `identity-iac`.
 5. **Directory**, **Tokens and App passwords**, **Create**: identifier
-   `ci-identity-api`, user `ci-identity`, intent **API**, expiring on, **Expires on**
-   365 days from today. Copy the key (the copy action in the token list). It goes into
+   `ci-identity-api`, user `ci-identity`, intent **API**, expiring on. For the 365
+   days, follow [Token lifetime](#token-lifetime): authentik ignores **Expires on**
+   for API tokens. Copy the key (the copy action in the token list). It goes into
    `just arm1-identity-secrets` and nowhere else.
+
+### Token lifetime
+
+authentik 2026.11 sets the expiry of an API token to now plus the system setting
+**Default token duration** every time the token is saved (`authentik/core/api/tokens.py`,
+`validate`), whatever **Expires on** says. `stacks/identity` keeps that setting at
+`days=1`, so a token made the plain way stops working after a day (seen on 2026-12-28
+with `ci-pgadmin-api`: plans failed with 403). For a token of 365 days:
+
+1. **System**, **Settings**: **Default token duration** `days=365`.
+2. Create the token, or edit it and save without a change. Check the expiry in the list.
+3. Set **Default token duration** back to `days=1`. The token keeps its expiry; until
+   then the plan of `stacks/identity` shows a change.
 
 ## Trust level of the `ci-identity` token
 

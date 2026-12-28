@@ -98,7 +98,7 @@ proxied CNAME for the hostname.
 ## pgAdmin settings
 
 The image is pinned by the digest of its multi-arch index
-(`local.pgadmin_image` in `stacks/pgadmin/main.tf`).
+(`stacks/pgadmin/images.yaml`).
 
 Every `PGADMIN_CONFIG_*` value is written verbatim as Python into `config_distro.py`
 by the image's entrypoint (`pkg/docker/entrypoint.sh`); only `true` and `false` are
@@ -358,8 +358,9 @@ In this order.
    4. Open the user `ci-pgadmin`, tab **Roles**, **Add to existing role**:
       `pgadmin-iac`.
    5. **Directory**, **Tokens and App passwords**, **Create**: identifier
-      `ci-pgadmin-api`, user `ci-pgadmin`, intent **API**, expiring on, **Expires on**
-      365 days from today. Copy the key. It goes into `just arm1-pgadmin-secrets` and
+      `ci-pgadmin-api`, user `ci-pgadmin`, intent **API**, expiring on. For the 365
+      days, follow [Token lifetime](identity.md#token-lifetime): authentik ignores
+      **Expires on** for API tokens. Copy the key. It goes into `just arm1-pgadmin-secrets` and
       nowhere else.
 2. **`arm-1.vars`**: add `export TF_VAR_pgadmin_hostname=pgadmin.example.org` (the real
    hostname, same zone as the authentik hostname). `TF_VAR_owner_email` is already
@@ -487,11 +488,10 @@ database is set by their PostgreSQL role.
 
 ## Image updates
 
-Dependabot does not update image pins in HCL. The owner checks for a new pgAdmin
-release by hand, as for cloudflared: on a new release, resolve the digest of the
-multi-arch index (not of the arm64 image), put tag and digest into
-`local.pgadmin_image` in a pull request, and read the release notes for changes to
-the webserver authentication settings. pgAdmin's CVE history is why the image is
+Dependabot opens a pull request for a new tag or digest of the pin in
+`stacks/pgadmin/images.yaml` ([pipeline.md](pipeline.md#dependabot-pull-requests)).
+Before applying it, read the release notes for changes to the webserver
+authentication settings. pgAdmin's CVE history is why the image is
 pinned by digest and reachable only after authentik sign-in.
 
 ## Rotation

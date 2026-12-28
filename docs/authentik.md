@@ -23,7 +23,7 @@ All in the namespace `authentik`, through the Digger project `authentik`
 
 Versions, newest stable on 2026-12-13:
 
-- authentik 2026.11.0 (released 2026-12-03,
+- authentik 2026.11.0 (the first version; current pins: `stacks/authentik/images.yaml`,
   <https://github.com/goauthentik/authentik/releases>), chart 2026.11.0 from
   `oci://ghcr.io/goauthentik/helm-charts`, pinned by its OCI digest; the chart layer
   is the same archive that `charts.goauthentik.io` lists (sha256 `7717d892...ef360`).

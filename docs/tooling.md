@@ -59,9 +59,12 @@ repository on micro-1. It refuses unless the local checkout is clean and its `HE
 is `origin/main` after a fetch, and while none of the three files below is marked
 skip-worktree or assume-unchanged. It then sends `compose.yml`, `install-policy.sh` and
 `access-policy.rego` as they are in that commit (`git archive`, not the working tree)
-over SSH into `~/infrastructure/bootstrap/micro-1/` on the VM, runs
-`sudo docker compose --env-file secrets.env up -d --wait` (fails unless every
-container runs and postgres is healthy) and lists the services. `secrets.env` on the
+over SSH into `~/infrastructure/bootstrap/micro-1/` on the VM and pulls the images.
+The restart, `docker compose --env-file secrets.env up -d --wait` (fails unless every
+container runs and postgres is healthy), runs as a systemd job on the VM
+(`micro1-deploy-<time>`): it can replace the cloudflared container that carries the
+SSH session, so it must survive the drop. The laptop asks for the result until the
+job is done (60 tries), then lists the services. `secrets.env` on the
 VM is never read or changed. The backend publishes no port, so there is no HTTP
 check. With deploy, the VM needs no clone: the other files of the clone are unused,
 and removing them is the owner's call, by hand. Tested with stubs only; not yet run
