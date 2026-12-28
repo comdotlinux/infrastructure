@@ -7,10 +7,10 @@ kind: ImagePins
 # OCI manifest of the chart. Must be the same version as authentik_server: main.tf
 # refuses the plan otherwise.
 authentik_chart:
-  image: ghcr.io/goauthentik/helm-charts/authentik:2026.11.0@sha256:fa303d033d4e32b27f291f222cdca76082126edcb4e7fbafa7d0f394a70881e5
+  image: ghcr.io/goauthentik/helm-charts/authentik:2026.11.1@sha256:ff66398b460cafae43265a3b0a180e1e3d0017ba5e38783e9805779ed8689e86
 
 authentik_server:
-  image: ghcr.io/goauthentik/server:2026.11.0@sha256:2621c13c611ef730d1c8bbc807bd4d7e2e786738347352f1c9cc05dcbd005398
+  image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
 
 # authentik 2026.11 documents PostgreSQL 14 to 18 (docs/platform.md); Dependabot
 # ignores new majors.
