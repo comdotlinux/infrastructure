@@ -13,7 +13,7 @@ x-logging: &logging
 
 services:
   postgres:
-    image: postgres:19-alpine@sha256:376cef3def623f3602935ddaa9895ed1058dab82d1e62723818fa2b98c0945fe
+    image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     restart: unless-stopped
     environment:
       POSTGRES_USER: digger
