@@ -72,8 +72,7 @@ locals {
     ] : "${db.namespace}-${db.cluster}" => db
   }
 
-  # Upstream 9.20, multi-arch index: linux/amd64, arm64.
-  pgadmin_image = "docker.io/dpage/pgadmin4:9.20@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077"
+  pgadmin_image = yamldecode(file("${path.module}/images.yaml")).pgadmin.image
 
   # The authentik server pods serve the embedded outpost on Service port 80 (pod 9000).
   outpost_url = "http://authentik-server.authentik.svc.cluster.local:80"
@@ -233,6 +232,9 @@ resource "kubernetes_manifest" "deployment" {
               { name = "PGADMIN_DEFAULT_PASSWORD", valueFrom = { secretKeyRef = { name = "pgadmin-bootstrap", key = "PGADMIN_DEFAULT_PASSWORD" } } },
               # Port 80 needs root; the pod runs as 5050.
               { name = "PGADMIN_LISTEN_PORT", value = tostring(local.port) },
+              # IPv4 only: on [::] the peer is ::ffff:10.42.x.x, which never matches the
+              # IPv4 entry in WEBSERVER_TRUSTED_PROXIES, so every login fails.
+              { name = "PGADMIN_LISTEN_ADDRESS", value = "0.0.0.0" },
               { name = "PGADMIN_DISABLE_POSTFIX", value = "true" },
               { name = "PGADMIN_CONFIG_SERVER_MODE", value = "true" },
               # The user is the email in authentik's header, accepted only from a
@@ -315,7 +317,9 @@ resource "kubernetes_manifest" "proto_pgadmin" {
     apiVersion = "traefik.io/v1alpha1"
     kind       = "Middleware"
     metadata   = { name = "pgadmin-proto", namespace = local.namespace }
-    spec       = { headers = { customRequestHeaders = { "X-Forwarded-Proto" = "https" } } }
+    # Port too: pgAdmin's ProxyFix (PROXY_X_PORT_COUNT = 1) would take Traefik's 80, and
+    # its CSRF check then rejects every request ("referrer does not match the host").
+    spec = { headers = { customRequestHeaders = { "X-Forwarded-Proto" = "https", "X-Forwarded-Port" = "443" } } }
   }
 }
 

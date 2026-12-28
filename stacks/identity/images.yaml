@@ -1,0 +1,9 @@
+# Image pins, read by main.tf and updated by Dependabot (.github/dependabot.yml). Its
+# docker ecosystem reads only YAML files with apiVersion and kind; their values do not matter.
+# It finds a pin by its `image:` key and moves tag and digest together.
+apiVersion: v1
+kind: ImagePins
+
+# Digest of the multi-arch index: linux/amd64, arm64, arm/v6, arm/v7.
+demo:
+  image: ghcr.io/beryju/oidc-test-client:2.7.1@sha256:285e474974a92809ff12fd9e41b621a3bd4470bf4a275ef8c9b4503670d7ac43

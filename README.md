@@ -205,7 +205,8 @@ Built (in this repository, checked on every pull request):
   commit SHAs, downloaded tools pinned by SHA-256, no `pull_request_target`.
 - **Dependabot** (`.github/dependabot.yml`): weekly updates for GitHub Actions,
   OpenTofu providers in every stack and bootstrap directory, and the Compose images,
-  minor and patch grouped, with a 7-day cooldown.
+  minor and patch grouped, with a 7-day cooldown; and for the images and OCI charts
+  in `stacks/*/images.yaml` ([docs/pipeline.md](docs/pipeline.md#dependabot-pull-requests)).
 - **`CODEOWNERS`** and **`SECURITY.md`** (private vulnerability reporting).
 - **`docs/`**: Markdown lint (`markdownlint-cli2`) and a check that relative links
   resolve.

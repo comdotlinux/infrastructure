@@ -37,3 +37,24 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+
+  # The pins in stacks/*/images.yaml: container images and OCI Helm charts. The cooldown
+  # works for Docker Hub only: ghcr.io and quay.io give Dependabot no publication date.
+  - package-ecosystem: docker
+    directories:
+      - /stacks/platform
+      - /stacks/authentik
+      - /stacks/identity
+      - /stacks/pgadmin
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      # Chart and server image are released with the same version and must move together.
+      authentik:
+        patterns: ["goauthentik/*"]
+    ignore:
+      # A new PostgreSQL major needs authentik's support and a database migration.
+      - dependency-name: cloudnative-pg/postgresql
+        update-types: ["version-update:semver-major"]

@@ -1,0 +1,10 @@
+# Chart pins, read by main.tf and updated by Dependabot (.github/dependabot.yml). Its
+# docker ecosystem reads only YAML files with apiVersion and kind; their values do not matter.
+# It finds a pin by its `image:` key and moves tag and digest together.
+apiVersion: v1
+kind: ImagePins
+
+# OCI manifest of the chart; Helm refuses it if the tag points elsewhere
+# (docs/platform.md, "Chart integrity").
+cert_manager_chart:
+  image: quay.io/jetstack/charts/cert-manager:v1.21.3@sha256:e482675aec32862d323a9218293ff7de81192337998615e4378c56498473f240
