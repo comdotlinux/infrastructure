@@ -8,12 +8,12 @@
 # leaves k3s running on arm-1.
 
 locals {
-  # Stable channel on 2026-12-13. k3s_arm64_sha256: k3s-arm64 in the release's
+  # Stable channel on 2026-12-29. k3s_arm64_sha256: k3s-arm64 in the release's
   # sha256sum-arm64.txt, equal to the hash of the downloaded binary.
   # installer_sha256: install.sh of the k3s repository at the same tag, hashed after
   # download.
-  k3s_version      = "v1.37.3+k3s1"
-  k3s_arm64_sha256 = "7bbdc4f00188922273a26ab6309a9faa5ae197bd9665a2c30f9449a51693af84"
+  k3s_version      = "v1.37.4+k3s1"
+  k3s_arm64_sha256 = "01b36617b995c4f796072a711c52eb82631cb7340e0de07884b80ff6125118f0"
   installer_sha256 = "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b"
 }
 
