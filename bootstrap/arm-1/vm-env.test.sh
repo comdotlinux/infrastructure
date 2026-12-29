@@ -17,6 +17,7 @@ token=fake-tunnel-token-0123456789
 cat >"$tmp/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$LOG/ssh.args"
+[[ $1 != -n ]] || shift
 while [[ $1 == -o ]]; do shift 2; done
 shift # host
 ARM1_TEST_ROOT=$FAKE_ROOT exec bash -c "$*"
@@ -189,9 +190,21 @@ EOF
 cat >"$tmp/bin/systemctl" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$LOG/systemctl.args"
-[[ $1 == is-active ]] && echo active
+# The laptop's polls of the restart job: one line of $FAKE_STATES per call, `drop` is an
+# SSH connection that fails.
+if [[ $* == "show --property=ActiveState"* ]]; then
+  echo "$*" >>"$LOG/polls"
+  state=$(sed -n "$(grep -c . "$LOG/polls")p" <<<"${FAKE_STATES:-active}")
+  [[ $state != drop ]] || exit 255
+  echo "${state:-activating}"
+fi
 exit 0
 EOF
+cat >"$tmp/bin/systemd-run" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >>"$LOG/systemd-run.args"
+EOF
+printf '#!/usr/bin/env bash\n' >"$tmp/bin/sleep"
 for t in usermod chown pgrep; do
   # shellcheck disable=SC2016 # expanded by the stub
   printf '#!/usr/bin/env bash\necho "$*" >>"$LOG/%s.args"\n' "$t" >"$tmp/bin/$t"
@@ -270,13 +283,24 @@ for l in 'LoadCredential=token:/etc/cloudflared-arm-1/token' DynamicUser=yes NoN
 done
 grep -q 'Environment' "$unit" && fail "unit passes something through the environment"
 grep -qF "$token" "$unit" && fail "token in the unit file"
-for c in daemon-reload 'enable cloudflared-arm-1.service' 'restart cloudflared-arm-1.service'; do
+for c in daemon-reload 'enable cloudflared-arm-1.service'; do
   grep -qx "$c" "$log/systemctl.args" || fail "systemctl $c not run"
 done
+grep -q '^restart' "$log/systemctl.args" && fail "restarted inside the SSH session"
+job=$(grep -oE 'arm1-cloudflared-restart-[0-9]+' "$log/polls" | sort -u)
+grep -qxF -- "--quiet --no-block --unit=$job --service-type=oneshot --property=RemainAfterExit=yes --property=ExecStartPre=/bin/sleep 3 sh -c systemctl restart cloudflared-arm-1.service && sleep 12 && systemctl is-active --quiet cloudflared-arm-1.service && systemctl show --property=NRestarts cloudflared-arm-1.service | grep -qx NRestarts=0" "$log/systemd-run.args" ||
+  fail "restart job: $(<"$log/systemd-run.args")"
 no_token "cloudflared"
 
-check 0 "cloudflared again" cloudflared
+FAKE_STATES=$'active\nactive' check 0 "cloudflared again" cloudflared
 [[ $(grep -c . "$log/curl.args") == 1 ]] || fail "binary downloaded again although present"
+
+reset
+FAKE_STATES=$'activating\ndrop\nactive' check 0 "cloudflared, SSH drops during the restart" cloudflared
+[[ $(grep -c . "$log/polls") == 3 ]] || fail "did not poll until the job was done"
+
+reset
+FAKE_STATES=$'activating\ndrop\nfailed' check 1 "cloudflared, service does not come back" cloudflared
 
 reset
 FAKE_DOWNLOAD=tampered check 1 "cloudflared, checksum mismatch" cloudflared

@@ -112,6 +112,13 @@ state-github-rotate-oidc:
 oci *args:
     stacks/oci/run.sh "$@"
 
+# --- both VMs: laptop only ---
+
+# Daily unattended updates with a reboot at night if needed, once per VM: `just vm-auto-updates arm-1` (docs/vm-updates.md)
+[group('laptop: both VMs')]
+vm-auto-updates *args:
+    scripts/vm-auto-updates.sh "$@"
+
 # --- SSH to both VMs: laptop only (docs/ssh-access.md) ---
 
 # Print the ssh_config Host blocks for arm-1 and micro-1 through Cloudflare Access (writes nothing)
