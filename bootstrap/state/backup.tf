@@ -203,7 +203,7 @@ resource "oci_monitoring_alarm" "backup_size" {
   query                        = "StoredBytes[1h]{resourceDisplayName = \"${local.backup_bucket}\"}.max() > 6442450944"
   severity                     = "WARNING"
   pending_duration             = "PT1M"
-  repeat_notification_duration = "P1D"
+  repeat_notification_duration = "PT24H" # Oracle returns P1D as this
   body                         = "The backup bucket holds more than 6 GiB; its compartment quota is 8 GiB, after which backups fail. See docs/authentik.md."
   destinations                 = [oci_ons_notification_topic.backup.id]
   is_enabled                   = true
@@ -220,7 +220,7 @@ resource "oci_monitoring_alarm" "backup_requests" {
   query                        = "AllRequests[1d]{resourceDisplayName = \"${local.backup_bucket}\"}.sum() > 1500"
   severity                     = "WARNING"
   pending_duration             = "PT1M"
-  repeat_notification_duration = "P1D"
+  repeat_notification_duration = "PT24H" # Oracle returns P1D as this
   body                         = "The backup bucket had more than 1500 requests in a day; Always Free includes 50,000 a month. See docs/authentik.md."
   destinations                 = [oci_ons_notification_topic.backup.id]
   is_enabled                   = true

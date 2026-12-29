@@ -324,12 +324,12 @@ fi'
 
 case ${1:-} in
   cloudflared)
-    # $0 version, $1 sha256, tunnel token on stdin. The binary lives next to any other
+    # $0 version, $1 sha256, $2 restart job, tunnel token on stdin. The binary lives next to any other
     # cloudflared on the VM (/usr/local/bin/cloudflared stays untouched). The token is in
     # a root-only file of its own; systemd hands it to the service as a credential, so it
     # is neither on a command line nor in the process environment.
     # shellcheck disable=SC2016 # expanded by the remote shell
-    script='version=$0 sha=$1
+    script='version=$0 sha=$1 job=$2
 IFS= read -r token || true; [[ -n $token ]] || { echo "no tunnel token on stdin" >&2; exit 1; }
 dir=/opt/cloudflared/$version
 if ! echo "$sha  $r$dir/cloudflared" | sha256sum -c --status >/dev/null 2>&1; then
@@ -375,9 +375,24 @@ chmod 644 "$new"
 mv "$new" "$r/etc/systemd/system/cloudflared-arm-1.service"
 systemctl daemon-reload
 systemctl enable cloudflared-arm-1.service
-systemctl restart cloudflared-arm-1.service
-echo "cloudflared $version: cloudflared-arm-1.service $(systemctl is-active cloudflared-arm-1.service)"'
-    "$run" output -raw tunnel_token | remote "$script" "$cf_version" "$cf_sha256"
+# As a systemd job after 3 s, so that this SSH session, which can run through this tunnel,
+# ends first. The job succeeds only if the service still runs after 12 s without a crash.
+s=cloudflared-arm-1.service
+systemd-run --quiet --no-block --unit="$job" --service-type=oneshot --property=RemainAfterExit=yes --property="ExecStartPre=/bin/sleep 3" \
+  sh -c "systemctl restart $s && sleep 12 && systemctl is-active --quiet $s && systemctl show --property=NRestarts $s | grep -qx NRestarts=0"'
+    job="arm1-cloudflared-restart-$(date +%s)"
+    "$run" output -raw tunnel_token | remote "$script" "$cf_version" "$cf_sha256" "$job"
+    echo "restarting cloudflared-arm-1.service as $job; SSH can be away for a moment"
+    state=''
+    for _ in {1..24}; do
+      sleep 5
+      state=$(ssh -n -o ControlPath=none -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
+        "$ARM1_SSH" systemctl show --property=ActiveState --value "$job") || state=unreachable
+      [[ $state == activating || $state == unreachable ]] || break
+    done
+    [[ $state == active ]] ||
+      die "$job on arm-1 is '$state', see: sudo journalctl -u cloudflared-arm-1 (no SSH: docs/ssh-access.md, break-glass)"
+    echo "cloudflared $cf_version: cloudflared-arm-1.service active"
     ;;
   ci-user)
     [[ -r "$conf/arm-1-ci-ed25519.pub" ]] ||

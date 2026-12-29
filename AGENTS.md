@@ -89,6 +89,7 @@ The project must never cost money.
 - [Tooling](docs/tooling.md): `mise.toml`, `justfile`, `just --list`; which recipes are laptop-only.
 - [Platform](docs/platform.md): `stacks/platform`, operators, versions, `arm1-kube.sh` API access.
 - [SSH access](docs/ssh-access.md): owner SSH to both VMs via Cloudflare Access, `just ssh-config`, break-glass.
+- [VM updates](docs/vm-updates.md): daily unattended Ubuntu updates and night reboots on both VMs, `just vm-auto-updates`.
 - [authentik](docs/authentik.md): `stacks/authentik`, backups, access runbook (authentik, PostgreSQL), secrets inventory.
 - [Identity](docs/identity.md): step 6, Google sign-in and OIDC demo; `stacks/identity`, owner runbook (Google console, `identity-iac` role, API token), `vm-env.sh identity-secrets`.
 - [pgAdmin](docs/pgadmin.md): `stacks/pgadmin`, forward auth via Traefik and the embedded outpost, header trust, database opt-in, owner runbook (`pgadmin-iac` role, `vm-env.sh pgadmin-secrets`, PostgreSQL roles).
